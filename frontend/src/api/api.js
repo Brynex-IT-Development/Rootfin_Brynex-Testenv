@@ -16,7 +16,7 @@
 
 
 const baseUrl = {
-     baseUrl:'https://rootfin-brynex-testenv.onrender.com/',
+     baseUrl:'https://rootfin-brynex-testenv.onrender.com/',  // was https://rootfin-brynex-testenv.onrender.com/
 }
 export default baseUrl
 

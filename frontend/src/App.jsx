@@ -83,6 +83,8 @@ import DirectIndirectExpenses from "./pages/DirectIndirectExpenses.jsx";
 import RecordExpenses from "./pages/RecordExpenses.jsx";
 import RentLedgers from "./pages/RentLedgers.jsx";
 import AddRentLedger from "./pages/AddRentLedger.jsx";
+import InvestorLedgers from "./pages/InvestorLedgers.jsx";
+import AddInvestor from "./pages/AddInvestor.jsx";
 import VendorLedgers from "./pages/VendorLedgers.jsx";
 import AddVendorLedger from "./pages/AddVendorLedger.jsx";
 import SubscriptionLedgers from "./pages/SubscriptionLedgers.jsx";
@@ -140,6 +142,8 @@ const App = () => {
     "/reports/sales-by-group",
     "/ledgers/rent",
     "/ledgers/rent/new",
+    "/ledgers/investor",
+    "/ledgers/investor/new",
     "/ledgers/vendor",
     "/ledgers/vendor/new",
     "/ledgers/subscription",
@@ -259,6 +263,8 @@ const App = () => {
           {/* Ledgers Routes */}
           <Route path="/ledgers/rent" element={currentuser ? (canAccessLedgers ? <DaybookGuard><RentLedgers /></DaybookGuard> : <Navigate to="/daybook" replace />) : <Navigate to="/login" />} />
           <Route path="/ledgers/rent/new" element={currentuser ? (canAccessLedgers ? <DaybookGuard><AddRentLedger /></DaybookGuard> : <Navigate to="/daybook" replace />) : <Navigate to="/login" />} />
+          <Route path="/ledgers/investor" element={currentuser ? (canAccessLedgers ? <DaybookGuard><InvestorLedgers /></DaybookGuard> : <Navigate to="/daybook" replace />) : <Navigate to="/login" />} />
+          <Route path="/ledgers/investor/new" element={currentuser ? (canAccessLedgers ? <DaybookGuard><AddInvestor /></DaybookGuard> : <Navigate to="/daybook" replace />) : <Navigate to="/login" />} />
           <Route path="/ledgers/vendor" element={currentuser ? (canAccessLedgers ? <DaybookGuard><VendorLedgers /></DaybookGuard> : <Navigate to="/daybook" replace />) : <Navigate to="/login" />} />
           <Route path="/ledgers/vendor/new" element={currentuser ? (canAccessLedgers ? <DaybookGuard><AddVendorLedger /></DaybookGuard> : <Navigate to="/daybook" replace />) : <Navigate to="/login" />} />
           <Route path="/ledgers/subscription" element={currentuser ? (canAccessLedgers ? <DaybookGuard><SubscriptionLedgers /></DaybookGuard> : <Navigate to="/daybook" replace />) : <Navigate to="/login" />} />

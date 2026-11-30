@@ -385,6 +385,19 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
   const [tenants, setTenants] = useState([]);
   const [tenantsLoading, setTenantsLoading] = useState(false);
 
+  // Investor (only for "Investors withdrawal" / "Investors Distribution", Indirect)
+  // — investors come from Ledgers → Investor Ledger. The expense shows up there as
+  // a withdrawal (Share Capital) or payment (Share Distribution) on its date.
+  const [investorId, setInvestorId] = useState("");
+  const [investors, setInvestors] = useState([]);
+  const [investorsLoading, setInvestorsLoading] = useState(false);
+  // Same match as the backend Investor Ledger
+  const isInvestorWithdrawal =
+    expenseType === "indirect" && /^investors?\s+withdrawals?$/i.test((category || "").trim());
+  const isInvestorDistribution =
+    expenseType === "indirect" && /^investors?\s+distributions?$/i.test((category || "").trim());
+  const isInvestorEntry = isInvestorWithdrawal || isInvestorDistribution;
+
   // Same match as the backend Rent Ledger: "Rent", "Building Rent", "Store Rent"
   const isBuildingRent = /^(building\s+|store\s+)?rent$/i.test((category || "").trim());
   // "Vendor" or "Vendors" — same match as the backend Vendor Ledger
@@ -682,6 +695,36 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
     };
   }, []);
 
+  // Load investors for the Investors withdrawal / Distribution investor picker
+  useEffect(() => {
+    let cancelled = false;
+    const loadInvestors = async () => {
+      setInvestorsLoading(true);
+      try {
+        let res = await fetch(`${baseUrl.baseUrl}api/investors`);
+        if (res.status === 404) {
+          res = await fetch(`${baseUrl.baseUrl}user/investors`);
+        }
+        if (!res.ok) return;
+        const json = await res.json();
+        if (!cancelled) setInvestors(Array.isArray(json?.data) ? json.data : []);
+      } catch (err) {
+        console.warn("Could not load investors:", err);
+      } finally {
+        if (!cancelled) setInvestorsLoading(false);
+      }
+    };
+    loadInvestors();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // An investor only applies to the two investor categories
+  useEffect(() => {
+    if (!isInvestorEntry) setInvestorId("");
+  }, [isInvestorEntry]);
+
   // Switching to Vendor: clear a branch that isn't one of the vendor locations
   useEffect(() => {
     if (isVendor && canSelectStore && branch && !vendorLocations.some((l) => l.locCode === String(branch))) {
@@ -713,11 +756,32 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
     }
   };
 
+  const branchInvestors = currentBranch
+    ? investors.filter((i) => String(i.locCode) === String(currentBranch))
+    : investors;
+  const investorOptions = branchInvestors.map((i) => ({
+    value: i._id,
+    label: `${i.name} (${i.investorCode})${currentBranch || !i.storeName ? "" : ` · ${i.storeName}`}`,
+  }));
+  const selectedInvestor = investors.find((i) => i._id === investorId);
+
+  const handleInvestorChange = (val) => {
+    setInvestorId(val);
+    const investor = investors.find((i) => i._id === val);
+    // Picking an investor before a branch fills in the investor's store
+    if (investor && canSelectStore && !branch && investor.locCode) {
+      setBranch(String(investor.locCode));
+    }
+  };
+
   const handleBranchChange = (val) => {
     setBranch(val);
-    // Clear a tenant that belongs to a different branch
+    // Clear a tenant / investor that belongs to a different branch
     if (selectedTenant && val && String(selectedTenant.locCode) !== String(val)) {
       setTenantId("");
+    }
+    if (selectedInvestor && val && String(selectedInvestor.locCode) !== String(val)) {
+      setInvestorId("");
     }
   };
 
@@ -824,6 +888,11 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
       return;
     }
 
+    if (isInvestorEntry && !selectedInvestor) {
+      setStatusMessage({ type: "error", text: "Please select an Investor." });
+      return;
+    }
+
     if (needsLedgerDate && !ledgerDate) {
       setStatusMessage({ type: "error", text: "Please select the Ledger Date." });
       return;
@@ -851,8 +920,16 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
 
     // Building Rent keeps its tenant in tenantId/tenantName, so it has no sub category.
     // Vendor keeps the vendor name as sub category (older entries and reports use it)
-    // plus vendorId/vendorName for the Vendor Ledger.
-    const finalSubCategory = (isBuildingRent ? "" : isVendor ? selectedVendorObj?.name : subCategory) || "";
+    // plus vendorId/vendorName for the Vendor Ledger. Investor entries do the same
+    // with the investor name and investorId/investorName for the Investor Ledger.
+    const finalSubCategory =
+      (isBuildingRent
+        ? ""
+        : isVendor
+          ? selectedVendorObj?.name
+          : isInvestorEntry
+            ? selectedInvestor?.name
+            : subCategory) || "";
     const categoryLabel = categories.find((c) => c.value === category)?.label || category;
     const remarkDetail = isBuildingRent ? selectedTenant?.name : finalSubCategory;
     const defaultRemark = remarkDetail ? `${categoryLabel} - ${remarkDetail}` : categoryLabel;
@@ -867,6 +944,8 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
       tenantName: isBuildingRent && selectedTenant ? selectedTenant.name : undefined,
       vendorId: isVendor && selectedVendorObj ? selectedVendorObj.id : undefined,
       vendorName: isVendor && selectedVendorObj ? selectedVendorObj.name : undefined,
+      investorId: isInvestorEntry && selectedInvestor ? selectedInvestor._id : undefined,
+      investorName: isInvestorEntry && selectedInvestor ? selectedInvestor.name : undefined,
       periodDate: needsLedgerDate ? ledgerDate : undefined,
       locCode: targetBranch,
       isAdminLevel: canSelectStore,
@@ -907,6 +986,7 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
   const handleCancel = () => {
     setCategory("");
     setTenantId("");
+    setInvestorId("");
     setLedgerDate(localToday());
     if (canSelectStore) setBranch("");
     setAmount("");
@@ -1036,16 +1116,44 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
               </div>
             </div>
 
-            {/* Sub Category / Select Tenants / Select Vendors */}
+            {/* Sub Category / Select Tenants / Select Vendors / Select Investor */}
             <div>
               <label className="block text-xs font-semibold text-gray-700 tracking-wide mb-2 uppercase">
                 {isBuildingRent ? (
                   <>Tenant <span className="text-red-500 font-bold">*</span></>
                 ) : isVendor ? (
                   <>Vendor <span className="text-red-500 font-bold">*</span></>
+                ) : isInvestorEntry ? (
+                  <>Investor <span className="text-red-500 font-bold">*</span></>
                 ) : "Sub Category"}
               </label>
-              {isBuildingRent ? (
+              {isInvestorEntry ? (
+                <>
+                  <SearchableSelect
+                    value={investorId}
+                    onChange={handleInvestorChange}
+                    options={investorOptions}
+                    placeholder={investorsLoading ? "Loading investors..." : "Select Investor"}
+                    searchPlaceholder="Search investor name or ID..."
+                    disabled={investorsLoading}
+                    icon={User}
+                  />
+                  {investorsLoading ? null : investorOptions.length === 0 ? (
+                    <p className="mt-1.5 text-[11px] text-amber-600">
+                      No investors {currentBranch ? "for this branch " : ""}yet. Add one in{" "}
+                      <Link to="/ledgers/investor/new" className="font-semibold underline hover:text-amber-700">
+                        Ledgers → Investor Ledger
+                      </Link>.
+                    </p>
+                  ) : (
+                    <p className="mt-1.5 text-[11px] text-gray-400">
+                      {isInvestorWithdrawal
+                        ? "This will show as a withdrawal in the investor's Share Capital, on today's date."
+                        : "This will show as a payment in the investor's Share Distribution, on today's date."}
+                    </p>
+                  )}
+                </>
+              ) : isBuildingRent ? (
                 <>
                   <SearchableSelect
                     value={tenantId}

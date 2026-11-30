@@ -1,0 +1,44 @@
+import mongoose from "mongoose";
+
+// One document per investor per store: the same person investing in another
+// store gets another document with the same investorCode and name.
+// Withdrawals and distribution payments are not stored here: they come from
+// Record Expense → Indirect Expense ("Investors withdrawal" / "Investors
+// Distribution"), see controllers/InvestorLedgerController.js.
+//   Share Capital:      balance = investment - withdrawals
+//   Share Distribution: distribution value = investment;
+//                       investor profit = investment x capitalPercent / 100;
+//                       balance = investor profit - payments
+const investorSchema = new mongoose.Schema(
+  {
+    // Readable ID shown under the name, e.g. INV000001 (shared by the person's stores)
+    investorCode: { type: String, required: true, trim: true },
+    name: { type: String, required: true, trim: true },
+    phone: { type: String, default: "", trim: true },
+    storeName: { type: String, required: true, trim: true },
+    locCode: { type: String, default: "", trim: true },
+    investmentDate: { type: Date, required: true },
+    investment: { type: Number, required: true, min: 0 },
+    capitalPercent: { type: Number, required: true, min: 0, max: 100 },
+    remarks: { type: String, default: "", trim: true },
+    createdBy: { type: String, default: "" },
+  },
+  { timestamps: true }
+);
+
+// One investment per investor per store
+investorSchema.index({ investorCode: 1, locCode: 1 }, { unique: true });
+investorSchema.index({ investmentDate: -1 });
+investorSchema.index({ locCode: 1 });
+
+const Investor = mongoose.model("Investor", investorSchema);
+
+// Investor IDs used to be unique on their own (index "investorCode_1"), which
+// blocks adding the same investor to a second store. syncIndexes drops that old
+// index and builds the ones above; it is a no-op once they match.
+const syncInvestorIndexes = () =>
+  Investor.syncIndexes().catch((err) => console.warn("Investor index sync failed:", err.message));
+if (mongoose.connection.readyState === 1) syncInvestorIndexes();
+else mongoose.connection.once("open", syncInvestorIndexes);
+
+export default Investor;

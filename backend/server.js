@@ -36,6 +36,7 @@ import DashboardRoutes from "./route/DashboardRoutes.js";
 import RentLedgerRoutes from "./route/RentLedgerRoutes.js";
 import VendorLedgerRoutes from "./route/VendorLedgerRoutes.js";
 import SubscriptionLedgerRoutes from "./route/SubscriptionLedgerRoutes.js";
+import InvestorLedgerRoutes from "./route/InvestorLedgerRoutes.js";
 import setupSwagger   from "./swagger.js";
 
 const env     = process.env.NODE_ENV || "development";
@@ -109,6 +110,7 @@ app.use("/api/dashboard", DashboardRoutes);
 app.use("/api",           RentLedgerRoutes);
 app.use("/api",           VendorLedgerRoutes);
 app.use("/api",           SubscriptionLedgerRoutes);
+app.use("/api",           InvestorLedgerRoutes);
 
 // Test route to verify server is running
 app.get("/api/test", (_req, res) => {
@@ -160,7 +162,7 @@ app.get("/api/db-status", async (_req, res) => {
 
 // ── start server ────────────────────────────────────────────
 // Database configuration: can use 'mongodb', 'postgresql', or 'both'
-const DB_TYPE = process.env.DB_TYPE || 'mongodb'; // 'mongodb', 'postgresql', or 'both'
+const DB_TYPE = (process.env.DB_TYPE || 'mongodb').toLowerCase(); // 'mongodb', 'postgresql', or 'both'
 
 app.listen(PORT, async () => {
   try {

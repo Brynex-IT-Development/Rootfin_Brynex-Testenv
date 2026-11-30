@@ -150,6 +150,11 @@ const transactionSchema = new mongoose.Schema(
     vendorId:     { type: mongoose.Schema.Types.ObjectId, ref: "Vendor", default: null },
     vendorName:   { type: String, default: "" },
 
+    /* Investors withdrawal / Investors Distribution expenses: the investor (from
+       Ledgers → Investor Ledger). Shows as a withdrawal / payment on its date. */
+    investorId:   { type: mongoose.Schema.Types.ObjectId, ref: "Investor", default: null },
+    investorName: { type: String, default: "" },
+
     /* Building Rent / Vendor expenses: the date this payment counts on in the
        Rent / Vendor Ledger (e.g. October's rent paid in November). `date` stays
        the day it was paid. See utils/ledgerPeriod.js */

@@ -1,0 +1,368 @@
+import mongoose from "mongoose";
+import Investor from "../model/Investor.js";
+import Counter from "../model/Counter.js";
+import Transaction from "../model/Transaction.js";
+import { INDIRECT_EXPENSE_MATCH, exactNameRegex, nameKey, sumPaid } from "../utils/ledgerPeriod.js";
+
+const COUNTER_ID = "investor";
+
+const CODE_PATTERN = /^INV(\d+)$/i;
+const formatCode = (n) => `INV${String(n).padStart(6, "0")}`;
+
+const nextInvestorCode = async () => {
+  const counter = await Counter.findOneAndUpdate(
+    { _id: COUNTER_ID },
+    { $inc: { seq: 1 } },
+    { new: true, upsert: true }
+  );
+  return formatCode(counter.seq);
+};
+
+// Keep the counter ahead of a typed-in INV number so Auto never repeats it
+const bumpCounterTo = async (code) => {
+  const m = CODE_PATTERN.exec(code);
+  if (!m) return;
+  await Counter.updateOne({ _id: COUNTER_ID }, { $max: { seq: Number(m[1]) } }, { upsert: true });
+};
+
+// "YYYY-MM-DD" (or an ISO string) -> Date at UTC midnight, or null if invalid
+const toDate = (value) => {
+  if (!value) return null;
+  const d = new Date(String(value).split("T")[0]);
+  return isNaN(d.getTime()) ? null : d;
+};
+
+const round2 = (n) => Math.round(n * 100) / 100;
+
+const sum = (items) => round2(items.reduce((acc, i) => acc + (Number(i.amount) || 0), 0));
+
+const notFound = (res) =>
+  res.status(404).json({ success: false, message: "Investor not found" });
+
+const badId = (id) => !mongoose.Types.ObjectId.isValid(id);
+
+export const createInvestor = async (req, res) => {
+  try {
+    const {
+      investorCode = "",
+      name,
+      phone = "",
+      storeName,
+      locCode = "",
+      investmentDate,
+      investment,
+      capitalPercent,
+      remarks = "",
+      createdBy = "",
+    } = req.body;
+
+    const date = toDate(investmentDate);
+    const amount = Number(investment);
+    const percent = Number(capitalPercent);
+
+    if (!String(name || "").trim() || !storeName || !date) {
+      return res.status(400).json({
+        success: false,
+        message: "Investor name, location and investment date are required.",
+      });
+    }
+    if (!(amount > 0)) {
+      return res.status(400).json({ success: false, message: "Investment amount must be more than 0." });
+    }
+    if (capitalPercent === undefined || capitalPercent === "" || isNaN(percent) || percent < 0 || percent > 100) {
+      return res.status(400).json({ success: false, message: "Capital % must be between 0 and 100." });
+    }
+
+    // An existing Investor ID adds that investor's investment in another store
+    // (same ID and name); a new one starts a new investor.
+    let code = String(investorCode || "").trim().toUpperCase();
+    let investorName = String(name).trim();
+    let investorPhone = String(phone || "").trim();
+    if (code) {
+      const existing = await Investor.find({ investorCode: code }, { name: 1, phone: 1, storeName: 1, locCode: 1 }).lean();
+      if (existing.length) {
+        const sameStore = existing.find((e) =>
+          locCode ? String(e.locCode) === String(locCode) : e.storeName === storeName
+        );
+        if (sameStore) {
+          return res.status(409).json({
+            success: false,
+            message: `Investor ${code} already has an investment in ${sameStore.storeName}.`,
+          });
+        }
+        if (nameKey(existing[0].name) !== nameKey(investorName)) {
+          return res.status(409).json({
+            success: false,
+            message: `Investor ID ${code} belongs to ${existing[0].name}. Use that name, or click Auto for a new investor.`,
+          });
+        }
+        investorName = existing[0].name;
+        investorPhone = investorPhone || existing.find((e) => e.phone)?.phone || "";
+      } else {
+        await bumpCounterTo(code);
+      }
+    } else {
+      code = await nextInvestorCode();
+    }
+
+    const investor = await Investor.create({
+      investorCode: code,
+      name: investorName,
+      phone: investorPhone,
+      storeName,
+      locCode: String(locCode || ""),
+      investmentDate: date,
+      investment: amount,
+      capitalPercent: percent,
+      remarks,
+      createdBy,
+    });
+
+    res.status(201).json({ success: true, message: "Investor added successfully", data: investor });
+  } catch (error) {
+    if (error?.code === 11000) {
+      return res.status(409).json({ success: false, message: "This investor already has an investment in that store." });
+    }
+    console.error("Error creating investor:", error);
+    res.status(500).json({ success: false, message: "Server error creating investor", error: error.message });
+  }
+};
+
+// Lightweight list (one item per investor per store) for the Investor pickers
+export const getInvestors = async (_req, res) => {
+  try {
+    const investors = await Investor.find({}, { name: 1, investorCode: 1, storeName: 1, locCode: 1, capitalPercent: 1 })
+      .sort({ name: 1, storeName: 1 })
+      .lean();
+    res.status(200).json({ success: true, data: investors });
+  } catch (error) {
+    console.error("Error fetching investors:", error);
+    res.status(500).json({ success: false, message: "Server error fetching investors", error: error.message });
+  }
+};
+
+// Preview of the next automatic Investor ID (the counter is not used up)
+export const getNextInvestorCode = async (_req, res) => {
+  try {
+    const counter = await Counter.findById(COUNTER_ID).lean();
+    let n = (counter?.seq || 0) + 1;
+    // Skip any ID someone typed in by hand
+    while (await Investor.exists({ investorCode: formatCode(n) })) n += 1;
+    res.status(200).json({ success: true, data: formatCode(n) });
+  } catch (error) {
+    console.error("Error getting next investor ID:", error);
+    res.status(500).json({ success: false, message: "Server error getting investor ID", error: error.message });
+  }
+};
+
+/* ── Ledgers: withdrawals and payments come from Record Expense ────────── */
+
+// Record Expense → Indirect Expense categories (custom categories, so any
+// letter case and singular/plural match)
+const WITHDRAWAL_CATEGORY = /^\s*investors?\s+withdrawals?\s*$/i;
+const DISTRIBUTION_CATEGORY = /^\s*investors?\s+distributions?\s*$/i;
+
+const readRange = ({ DateFrom, DateTo }) => {
+  const from = toDate(DateFrom);
+  const to = toDate(DateTo);
+  if (to) to.setUTCHours(23, 59, 59, 999);
+  return { from, to };
+};
+
+const inRange = (d, from, to) => (!from || new Date(d) >= from) && (!to || new Date(d) <= to);
+
+const storeNameKey = (locCode, name) => `${String(locCode || "")}|${nameKey(name)}`;
+
+/**
+ * Expenses in `category` (Indirect) dated up to `to`, grouped by investor id.
+ *  - Expenses tagged with the investor's id (picked on the expense page).
+ *  - Older ones saved without an id: matched by investor name (sub category) in
+ *    the investor's store. Only untagged ones, so none is counted twice.
+ * Entries are oldest first: { _id, date, amount (positive), remarks, invoiceNo }.
+ */
+const getInvestorExpenses = async (investors, category, to) => {
+  const byInvestor = new Map(investors.map((inv) => [String(inv._id), []]));
+  if (!investors.length) return byInvestor;
+
+  // store + name → investor (the first one, if two share both)
+  const withStore = investors.filter((inv) => inv.locCode);
+  const idByStoreName = new Map();
+  withStore.forEach((inv) => {
+    const key = storeNameKey(inv.locCode, inv.name);
+    if (!idByStoreName.has(key)) idByStoreName.set(key, String(inv._id));
+  });
+
+  const owner = [{ investorId: { $in: investors.map((inv) => inv._id) } }];
+  if (withStore.length) {
+    owner.push({
+      investorId: null,
+      locCode: { $in: [...new Set(withStore.map((inv) => String(inv.locCode)))] },
+      subCategory: { $in: [...new Set(withStore.map((inv) => nameKey(inv.name)))].map(exactNameRegex) },
+    });
+  }
+
+  const query = {
+    type: /^expense$/i,
+    category,
+    $and: [INDIRECT_EXPENSE_MATCH, { $or: owner }],
+  };
+  if (to) query.date = { $lte: to };
+
+  const txns = await Transaction.find(query, {
+    date: 1, cash: 1, rbl: 1, bank: 1, upi: 1, remark: 1, invoiceNo: 1, investorId: 1, subCategory: 1, locCode: 1,
+  })
+    .sort({ date: 1, _id: 1 })
+    .lean();
+
+  for (const t of txns) {
+    const id = t.investorId ? String(t.investorId) : idByStoreName.get(storeNameKey(t.locCode, t.subCategory));
+    const list = id ? byInvestor.get(id) : null;
+    if (!list) continue;
+    list.push({
+      _id: t._id,
+      date: t.date,
+      amount: sumPaid([t]).total, // expenses are stored negative
+      remarks: String(t.remark || "").replace(/^\s*\[(in)?direct\]\s*/i, ""),
+      invoiceNo: t.invoiceNo || "",
+    });
+  }
+  return byInvestor;
+};
+
+/**
+ * Investments matching the Store / Investor filters (one per investor per
+ * store), each with its expenses in `category` up to the To Date and a running
+ * balance from `startOf(investor)`.
+ *  - byEntryDate (Share Capital): the From/To dates pick the withdrawals. A row is
+ *    listed only when it has one in the range; `entries` / `total` are the ones in
+ *    the range, while `balance` is as of the To Date (all withdrawals up to then).
+ *  - Otherwise (Share Distribution): a row is listed when its investment date, or
+ *    any entry, falls in the range, with every entry up to the To Date. The Investor filter is the
+ * Investor ID, so it covers every store that investor has invested in.
+ */
+const buildLedgerRows = async (params, category, startOf, { byEntryDate = false } = {}) => {
+  const { locCode, investorCode } = params;
+  const query = {};
+  if (locCode && locCode !== "all") query.locCode = String(locCode);
+  if (investorCode && investorCode !== "all") query.investorCode = String(investorCode).trim().toUpperCase();
+
+  const { from, to } = readRange(params);
+  const investors = await Investor.find(query).sort({ investmentDate: 1, createdAt: 1 }).lean();
+  const expenses = await getInvestorExpenses(investors, category, to);
+
+  return investors
+    .map((inv) => {
+      const start = startOf(inv);
+      let running = start;
+      const upToTo = expenses.get(String(inv._id)).map((e) => {
+        running = round2(running - e.amount);
+        return { ...e, balance: running };
+      });
+      const entries = byEntryDate ? upToTo.filter((e) => inRange(e.date, from, to)) : upToTo;
+      // Balance as of the To Date, counting every entry up to then
+      return { inv, start, entries, total: sum(entries), balance: round2(start - sum(upToTo)) };
+    })
+    .filter(({ inv, entries }) =>
+      byEntryDate
+        ? entries.length > 0
+        : inRange(inv.investmentDate, from, to) || entries.some((e) => inRange(e.date, from, to))
+    );
+};
+
+const lastDate = (entries) => (entries.length ? entries[entries.length - 1].date : null);
+
+/**
+ * Share Capital ledger: one row per investor per store that has a withdrawal
+ * ("Investors withdrawal" expense) dated in the From/To range. Withdraw Amount =
+ * withdrawals in the range; Balance = Investment - all withdrawals up to To Date.
+ */
+export const getShareCapitalLedger = async (req, res) => {
+  try {
+    const rows = await buildLedgerRows(req.query, WITHDRAWAL_CATEGORY, (inv) => Number(inv.investment) || 0, {
+      byEntryDate: true,
+    });
+
+    const data = rows.map(({ inv, entries, total, balance }) => ({
+      ...inv,
+      withdrawals: entries,
+      totalWithdrawn: total,
+      lastWithdrawDate: lastDate(entries),
+      balance,
+    }));
+
+    const totals = data.reduce(
+      (acc, r) => {
+        acc.totalInvestment += Number(r.investment) || 0;
+        acc.totalWithdrawn += r.totalWithdrawn;
+        acc.totalBalance += r.balance;
+        return acc;
+      },
+      { totalInvestment: 0, totalWithdrawn: 0, totalBalance: 0 }
+    );
+
+    res.status(200).json({ success: true, data, totals, count: data.length });
+  } catch (error) {
+    console.error("Error fetching share capital ledger:", error);
+    res.status(500).json({ success: false, message: "Server error fetching investor ledger", error: error.message });
+  }
+};
+
+const investorProfit = (inv) =>
+  round2(((Number(inv.investment) || 0) * (Number(inv.capitalPercent) || 0)) / 100);
+
+/**
+ * Share Distribution ledger: the same rows as Share Capital (one per investor
+ * per store).
+ * Distribution Value = Investment; Investor Profit = Investment x Capital %;
+ * Payments = "Investors Distribution" expenses; Balance = Investor Profit - Payments.
+ */
+export const getShareDistributionLedger = async (req, res) => {
+  try {
+    const rows = await buildLedgerRows(req.query, DISTRIBUTION_CATEGORY, investorProfit);
+
+    const data = rows.map(({ inv, start, entries, total, balance }) => ({
+      _id: inv._id,
+      investorCode: inv.investorCode,
+      name: inv.name,
+      storeName: inv.storeName,
+      locCode: inv.locCode,
+      investmentDate: inv.investmentDate,
+      distributionValue: Number(inv.investment) || 0,
+      capitalPercent: Number(inv.capitalPercent) || 0,
+      investorProfit: start,
+      payments: entries,
+      totalPaid: total,
+      lastPaymentDate: lastDate(entries),
+      balance,
+    }));
+
+    const totals = data.reduce(
+      (acc, r) => {
+        acc.totalDistribution += r.distributionValue;
+        acc.totalProfit += r.investorProfit;
+        acc.totalPaid += r.totalPaid;
+        acc.totalBalance += r.balance;
+        return acc;
+      },
+      { totalDistribution: 0, totalProfit: 0, totalPaid: 0, totalBalance: 0 }
+    );
+
+    res.status(200).json({ success: true, data, totals, count: data.length });
+  } catch (error) {
+    console.error("Error fetching share distribution ledger:", error);
+    res.status(500).json({ success: false, message: "Server error fetching share distributions", error: error.message });
+  }
+};
+
+export const deleteInvestor = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (badId(id)) return notFound(res);
+    const deleted = await Investor.findByIdAndDelete(id);
+    if (!deleted) return notFound(res);
+    res.status(200).json({ success: true, message: "Investor deleted" });
+  } catch (error) {
+    console.error("Error deleting investor:", error);
+    res.status(500).json({ success: false, message: "Server error deleting investor", error: error.message });
+  }
+};

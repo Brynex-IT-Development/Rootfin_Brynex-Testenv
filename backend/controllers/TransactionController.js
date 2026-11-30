@@ -122,6 +122,8 @@ export const CreatePayment = async (req, res) => {
       tenantName,
       vendorId,         // Vendor expenses: vendor from Purchase → Vendors
       vendorName,
+      investorId,       // Investors withdrawal / Distribution: investor from Investor Ledger
+      investorName,
       periodDate,       // Building Rent / Vendor: date it counts on in the ledger
       attachment        // 🔺 ADDED  (base-64 string from React)
     } = req.body;
@@ -192,6 +194,8 @@ export const CreatePayment = async (req, res) => {
       tenantName: tenantName ? String(tenantName).trim() : "",
       vendorId: mongoose.isValidObjectId(vendorId) ? vendorId : null,
       vendorName: vendorName ? String(vendorName).trim() : "",
+      investorId: mongoose.isValidObjectId(investorId) ? investorId : null,
+      investorName: investorName ? String(investorName).trim() : "",
       periodDate: parseLedgerDate(periodDate),
       attachment: attachmentObj                   // 🔺 ADDED
     });

@@ -274,6 +274,7 @@ const Nav = () => {
     const isLedgersOpen = openSection === "ledgers";
     const ledgerLinks = [
         { to: "/ledgers/rent", label: "Rent Ledgers" },
+        { to: "/ledgers/investor", label: "Investor Ledger" },
         { to: "/ledgers/vendor", label: "Vendor Ledgers" },
         { to: "/ledgers/subscription", label: "Subscription Ledgers" },
     ];
