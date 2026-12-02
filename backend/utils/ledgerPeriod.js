@@ -62,3 +62,35 @@ export const sumPaid = (txns) => {
   );
   return { total: Math.round(total * 100) / 100, count: txns.length };
 };
+
+/** UTC day "YYYY-MM-DD" of a date (the same day boundaries ledgerDateMatch uses). */
+const utcDay = (value) => {
+  const d = value ? new Date(value) : null;
+  return d && !isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : "";
+};
+
+/**
+ * Splits one owner's payments (tenant / vendor) across their ledger entries so
+ * each payment is counted once, on the entry it belongs to: the latest entry
+ * dated on or before the payment's Ledger Date (its date if it has none).
+ *  - Payments dated before the first entry go on the first entry.
+ *  - Entries sharing a date: the first of them takes that day's payments.
+ * `entries` must be sorted oldest first; `entryDate` reads an entry's date.
+ * Returns Map(entry _id → { total, count }).
+ */
+export const splitPaymentsByEntry = (entries, payments, entryDate = (e) => e.date) => {
+  const byEntry = new Map(entries.map((e) => [String(e._id), []]));
+  if (!entries.length) return new Map();
+
+  const days = entries.map((e) => utcDay(entryDate(e)));
+  for (const t of payments) {
+    const payDay = utcDay(t.periodDate || t.date);
+    let idx = 0;
+    for (let i = 1; i < entries.length; i++) {
+      if (days[i] <= payDay && days[i] > days[idx]) idx = i;
+    }
+    byEntry.get(String(entries[idx]._id)).push(t);
+  }
+
+  return new Map([...byEntry.entries()].map(([id, txns]) => [id, sumPaid(txns)]));
+};

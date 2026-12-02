@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import RentLedger from "../model/RentLedger.js";
 import Transaction from "../model/Transaction.js";
-import { ledgerDateMatch } from "../utils/ledgerPeriod.js";
+import { ledgerDateMatch, splitPaymentsByEntry } from "../utils/ledgerPeriod.js";
 
 // "Building Rent" in Record Expense is saved with category "Rent"
 // (older entries too, some as "store rent"), so match those, any letter case.
@@ -9,13 +9,14 @@ const BUILDING_RENT_CATEGORY = /^(building\s+|store\s+)?rent$/i;
 
 /**
  * Building Rent payments recorded as expenses whose Ledger Date is between two
- * dates (the payment date for entries saved without one).
+ * dates (the payment date for entries saved without one). A missing date
+ * leaves that side open.
  *  - With a tenantId: payments tagged with that tenant.
  *  - Without one (rent ledger entries made before tenants existed): untagged
  *    payments for that location, so tagged ones are never counted twice.
- * Returns { total, count } with total as a positive amount.
+ * Returns the payments (amounts stored negative) with their dates.
  */
-const getBuildingRentPaid = async ({ tenantId, locCode }, fromDate, toDate) => {
+const getBuildingRentPayments = async ({ tenantId, locCode }, fromDate, toDate) => {
   const query = {
     type: /^expense$/i,
     category: BUILDING_RENT_CATEGORY,
@@ -25,18 +26,12 @@ const getBuildingRentPaid = async ({ tenantId, locCode }, fromDate, toDate) => {
   if (tenantId) {
     query.tenantId = tenantId;
   } else {
-    if (!locCode) return { total: 0, count: 0 };
+    if (!locCode) return [];
     query.locCode = String(locCode);
     query.tenantId = null; // matches missing or null
   }
 
-  const txns = await Transaction.find(query, { cash: 1, rbl: 1, bank: 1, upi: 1 }).lean();
-  // Expenses are stored as negative amounts
-  const total = txns.reduce(
-    (sum, t) => sum - (Number(t.cash || 0) + Number(t.rbl || 0) + Number(t.bank || 0) + Number(t.upi || 0)),
-    0
-  );
-  return { total: Math.round(total * 100) / 100, count: txns.length };
+  return Transaction.find(query, { cash: 1, rbl: 1, bank: 1, upi: 1, date: 1, periodDate: 1 }).lean();
 };
 
 export const createRentLedger = async (req, res) => {
@@ -149,33 +144,39 @@ export const getRentLedgers = async (req, res) => {
 
     const rawLedgers = await RentLedger.find(query).sort({ date: 1, createdAt: 1 }).lean();
 
-    // Credit = only the Building Rent paid (Record Expense) for this tenant
-    // in the selected period. If a tenant has more than one rent entry in the
-    // period, the payments go on the first entry only, so they are not counted twice.
-    const countedPeriods = new Set();
-    const ledgers = [];
+    // Credit = only the Building Rent paid (Record Expense) for this tenant in
+    // the selected period. When a tenant has more than one rent entry in the
+    // period, each payment goes on the entry it belongs to by date (the latest
+    // entry on or before its Ledger Date), so e.g. a 1 Dec payment shows on the
+    // 1 Dec entry and a 2 Dec payment on the 2 Dec entry, never counted twice.
+    const owners = new Map(); // tenant (or location, for untagged entries) → entries
     for (const item of rawLedgers) {
-      const periodFrom = DateFrom || item.fromDate;
-      const periodTo = DateTo || item.toDate;
       const tenantId = item.tenantId ? String(item.tenantId) : "";
       const owner = tenantId ? `tenant:${tenantId}` : `loc:${item.locCode}`;
-      const key = `${owner}|${new Date(periodFrom).toISOString()}|${new Date(periodTo).toISOString()}`;
+      if (!owners.has(owner)) owners.set(owner, { tenantId, locCode: item.locCode, entries: [] });
+      owners.get(owner).entries.push(item);
+    }
 
-      let rentPaid = { total: 0, count: 0 };
-      if (!countedPeriods.has(key)) {
-        countedPeriods.add(key);
-        rentPaid = await getBuildingRentPaid({ tenantId, locCode: item.locCode }, periodFrom, periodTo);
-      }
+    const paidByEntry = new Map();
+    await Promise.all(
+      [...owners.values()].map(async ({ tenantId, locCode, entries }) => {
+        const payments = await getBuildingRentPayments({ tenantId, locCode }, DateFrom, DateTo);
+        const split = splitPaymentsByEntry(entries, payments, (e) => e.date || e.fromDate);
+        split.forEach((paid, id) => paidByEntry.set(id, paid));
+      })
+    );
 
+    const ledgers = rawLedgers.map((item) => {
+      const rentPaid = paidByEntry.get(String(item._id)) || { total: 0, count: 0 };
       const credit = rentPaid.total;
       const debit = Number(item.debit) || 0;
-      ledgers.push({
+      return {
         ...item,
         credit,
         rentPaymentCount: rentPaid.count,
         balance: debit - credit,
-      });
-    }
+      };
+    });
 
     const totals = ledgers.reduce(
       (acc, item) => {
