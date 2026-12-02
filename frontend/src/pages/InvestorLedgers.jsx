@@ -4,6 +4,8 @@ import { ArrowLeft, Plus, ChevronDown, ChevronRight } from "lucide-react";
 import baseUrl from "../api/api.js";
 import { useSidebar } from "../hooks/useSidebar.js";
 import useLedgerLocations from "../hooks/useLedgerLocations.js";
+import DownloadCsvButton from "../components/DownloadCsvButton.jsx";
+import { downloadCsv, csvDate, csvAmount, filenamePart } from "../utils/csvExport.js";
 
 // Note: index.css forces every non-submit <button> to display:inline-block and
 // inherit font-size; the "!" utilities (flex!, text-sm!) below win over that.
@@ -94,6 +96,9 @@ const InvestorLedgers = () => {
   // Nothing is loaded until the user clicks Fetch Data
   const [hasFetched, setHasFetched] = useState(false);
   const [error, setError] = useState(null);
+  // Filters the rows on screen were fetched with (names the CSV file, even if
+  // the filters were changed afterwards without fetching again)
+  const [fetchedWith, setFetchedWith] = useState(null);
   // Id of the latest ledger fetch. Switching tabs while a fetch is still running
   // starts another one; only the latest may fill the table, or a slower Share
   // Distribution response could land in the Share Capital table (or vice versa).
@@ -139,6 +144,7 @@ const InvestorLedgers = () => {
       if (!isLatest()) return;
       setRows(json.data || []);
       setTotals(json.totals || {});
+      setFetchedWith({ dateFrom, dateTo, locCode, investorCode });
     } catch (err) {
       if (!isLatest()) return;
       console.error("Error fetching investor ledger:", err);
@@ -165,6 +171,99 @@ const InvestorLedgers = () => {
       next.has(id) ? next.delete(id) : next.add(id);
       return next;
     });
+
+  // CSV of the open tab: one "Investor" row per investor per store (as in the
+  // table), each followed by its withdrawals / payments, then the totals row.
+  // The Type column tells them apart, so filter on it before summing in a sheet.
+  const handleDownloadCsv = () => {
+    const isCapital = tab === "capital";
+    const who = [
+      { label: "Investor ID", value: (r) => r.investorCode || "" },
+      { label: "Investor Name", value: (r) => r.name || "" },
+      { label: "Store/Location", value: (r) => r.storeName || "" },
+    ];
+    const columns = isCapital
+      ? [
+          { label: "Type", value: (r) => r.type },
+          { label: "Investment Date", value: (r) => csvDate(r.investmentDate) },
+          ...who,
+          { label: "Investment (₹)", value: (r) => r.investment },
+          { label: "Capital (%)", value: (r) => r.capitalPercent },
+          { label: "Withdraw Date", value: (r) => csvDate(r.withdrawDate) },
+          { label: "Withdraw Amount (₹)", value: (r) => r.withdrawAmount },
+          { label: "Balance (₹)", value: (r) => r.balance },
+          { label: "Remarks", value: (r) => r.remarks || "" },
+        ]
+      : [
+          { label: "Type", value: (r) => r.type },
+          { label: "Payment Date", value: (r) => csvDate(r.paymentDate) },
+          ...who,
+          { label: "Distribution Value (₹)", value: (r) => r.distributionValue },
+          { label: "Capital (%)", value: (r) => r.capitalPercent },
+          { label: "Investor Profit (₹)", value: (r) => r.investorProfit },
+          { label: "Payment (₹)", value: (r) => r.payment },
+          { label: "Balance (₹)", value: (r) => r.balance },
+          { label: "Remarks", value: (r) => r.remarks || "" },
+        ];
+
+    const csvRows = rows.flatMap((row) => {
+      const base = { investorCode: row.investorCode, name: row.name, storeName: row.storeName };
+      return isCapital
+        ? [
+            {
+              ...base,
+              type: "Investor",
+              investmentDate: row.investmentDate,
+              investment: csvAmount(row.investment),
+              capitalPercent: Number(row.capitalPercent) || 0,
+              withdrawDate: row.lastWithdrawDate,
+              withdrawAmount: csvAmount(row.totalWithdrawn),
+              balance: csvAmount(row.balance),
+            },
+            ...(row.withdrawals || []).map((w) => ({
+              ...base,
+              type: "Withdrawal",
+              withdrawDate: w.date,
+              withdrawAmount: csvAmount(w.amount),
+              balance: csvAmount(w.balance),
+              remarks: w.remarks,
+            })),
+          ]
+        : [
+            {
+              ...base,
+              type: "Investor",
+              paymentDate: row.lastPaymentDate,
+              distributionValue: csvAmount(row.distributionValue),
+              capitalPercent: Number(row.capitalPercent) || 0,
+              investorProfit: csvAmount(row.investorProfit),
+              payment: csvAmount(row.totalPaid),
+              balance: csvAmount(row.balance),
+            },
+            ...(row.payments || []).map((p) => ({
+              ...base,
+              type: "Payment",
+              paymentDate: p.date,
+              payment: csvAmount(p.amount),
+              balance: csvAmount(p.balance),
+              remarks: p.remarks,
+            })),
+          ];
+    });
+
+    const totalsRow = isCapital
+      ? ["TOTAL", "", "", "", "", csvAmount(totals.totalInvestment), "", "", csvAmount(totals.totalWithdrawn), csvAmount(totals.totalBalance), ""]
+      : ["TOTAL", "", "", "", "", csvAmount(totals.totalDistribution), "", csvAmount(totals.totalProfit), csvAmount(totals.totalPaid), csvAmount(totals.totalBalance), ""];
+
+    const f = fetchedWith || { dateFrom, dateTo, locCode, investorCode };
+    const locName = locations.find((l) => String(l.locCode) === String(f.locCode))?.locName || f.locCode;
+    downloadCsv(
+      `investor_${isCapital ? "share_capital" : "share_distribution"}_${f.dateFrom}_to_${f.dateTo}${filenamePart(locName)}${filenamePart(f.investorCode)}.csv`,
+      columns,
+      csvRows,
+      [totalsRow]
+    );
+  };
 
   const statusRow = (loadingText, emptyText) =>
     loading ? (
@@ -217,16 +316,19 @@ const InvestorLedgers = () => {
             ))}
           </div>
 
-          {tab === "capital" && (
-            <button
-              type="button"
-              onClick={() => navigate("/ledgers/investor/new")}
-              className="flex! items-center gap-2 bg-[#9B48D7] hover:bg-[#8B38C7] text-white px-5 rounded-xl text-sm! font-semibold shadow-xs transition-all cursor-pointer h-11"
-            >
-              <Plus size={16} />
-              <span>New Investor</span>
-            </button>
-          )}
+          <div className="flex items-center gap-3">
+            <DownloadCsvButton onClick={handleDownloadCsv} disabled={loading || rows.length === 0} height="h-11" />
+            {tab === "capital" && (
+              <button
+                type="button"
+                onClick={() => navigate("/ledgers/investor/new")}
+                className="flex! items-center gap-2 bg-[#9B48D7] hover:bg-[#8B38C7] text-white px-5 rounded-xl text-sm! font-semibold shadow-xs transition-all cursor-pointer h-11"
+              >
+                <Plus size={16} />
+                <span>New Investor</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Filters */}

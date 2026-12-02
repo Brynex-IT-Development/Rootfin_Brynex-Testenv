@@ -3,6 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Plus, Trash2 } from "lucide-react";
 import baseUrl from "../api/api.js";
 import { useSidebar } from "../hooks/useSidebar.js";
+import DownloadCsvButton from "../components/DownloadCsvButton.jsx";
+import { downloadCsv, csvDate, csvAmount } from "../utils/csvExport.js";
 
 const SubscriptionLedgers = () => {
   const navigate = useNavigate();
@@ -24,6 +26,8 @@ const SubscriptionLedgers = () => {
   // Nothing is loaded until the user picks a date range and clicks Fetch Data
   const [hasFetched, setHasFetched] = useState(false);
   const [error, setError] = useState(null);
+  // Date range the rows on screen were fetched for (names the CSV file)
+  const [fetchedRange, setFetchedRange] = useState(null);
 
   const fetchLedgers = async () => {
     setLoading(true);
@@ -37,6 +41,7 @@ const SubscriptionLedgers = () => {
       const json = await res.json();
       setLedgers(json.data || []);
       setTotals(json.totals || { totalDebit: 0, totalCredit: 0, totalBalance: 0 });
+      setFetchedRange({ dateFrom, dateTo });
     } catch (err) {
       console.error("Error fetching subscription ledgers:", err);
       setError(err.message || "Failed to load subscription ledgers");
@@ -56,6 +61,30 @@ const SubscriptionLedgers = () => {
     } catch (err) {
       setError(err.message || "Failed to delete entry");
     }
+  };
+
+  // CSV of the rows shown plus the totals row. New entries have one date (both
+  // period columns the same); older ones may still have a From – To period.
+  const handleDownloadCsv = () => {
+    const columns = [
+      { label: "Period From", value: (r) => csvDate(r.fromDate || r.date) },
+      { label: "Period To", value: (r) => csvDate(r.toDate || r.fromDate || r.date) },
+      { label: "Subscription", value: (r) => r.subscriptionName || "" },
+      { label: "Location", value: (r) => r.storeName || "" },
+      { label: "Debit (₹)", value: (r) => csvAmount(r.debit) },
+      { label: "Credit (₹)", value: (r) => csvAmount(r.credit) },
+      { label: "Balance (₹)", value: (r) => csvAmount(r.balance) },
+      { label: "Remarks", value: (r) => r.remarks || "" },
+    ];
+    const totalsRow = [
+      "TOTAL", "", "", "",
+      csvAmount(totals.totalDebit),
+      csvAmount(totals.totalCredit),
+      csvAmount(totals.totalBalance),
+      "",
+    ];
+    const range = fetchedRange || { dateFrom, dateTo };
+    downloadCsv(`subscription_ledger_${range.dateFrom}_to_${range.dateTo}.csv`, columns, ledgers, [totalsRow]);
   };
 
   const formatDateDisplay = (dateStr) => {
@@ -128,7 +157,8 @@ const SubscriptionLedgers = () => {
             </button>
           </div>
 
-          <div>
+          <div className="flex items-center gap-3">
+            <DownloadCsvButton onClick={handleDownloadCsv} disabled={loading || ledgers.length === 0} />
             <button
               type="button"
               onClick={() => navigate("/ledgers/subscription/new")}

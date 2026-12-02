@@ -3,6 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Plus } from "lucide-react";
 import baseUrl from "../api/api.js";
 import { useSidebar } from "../hooks/useSidebar.js";
+import DownloadCsvButton from "../components/DownloadCsvButton.jsx";
+import { downloadCsv, csvDate, csvAmount, filenamePart } from "../utils/csvExport.js";
 
 const RentLedgers = () => {
   const navigate = useNavigate();
@@ -24,6 +26,8 @@ const RentLedgers = () => {
   // Nothing is loaded until the user picks a date range and clicks Fetch Data
   const [hasFetched, setHasFetched] = useState(false);
   const [error, setError] = useState(null);
+  // Date range the rows on screen were fetched for (names the CSV file)
+  const [fetchedRange, setFetchedRange] = useState(null);
 
   // Tenant / Location filters (applied to the fetched rows)
   const [tenantFilter, setTenantFilter] = useState("all");
@@ -44,6 +48,7 @@ const RentLedgers = () => {
       const json = await res.json();
       setLedgers(json.data || []);
       setTotals(json.totals || { totalDebit: 0, totalCredit: 0, totalBalance: 0 });
+      setFetchedRange({ dateFrom, dateTo });
     } catch (err) {
       console.error("Error fetching rent ledgers:", err);
       setError(err.message || "Failed to load rent ledgers");
@@ -88,6 +93,32 @@ const RentLedgers = () => {
       { totalDebit: 0, totalCredit: 0, totalBalance: 0 }
     );
   }, [filteredLedgers, totals, tenantFilter, locationFilter]);
+
+  // CSV of the rows shown (tenant / location filters applied) plus the totals row
+  const handleDownloadCsv = () => {
+    const columns = [
+      { label: "Date", value: (r) => csvDate(r.date || r.fromDate) },
+      { label: "Tenant", value: (r) => r.tenantName || "" },
+      { label: "Location", value: (r) => r.storeName || "" },
+      { label: "Due Date", value: (r) => csvDate(r.dueDate) },
+      { label: "Debit (₹)", value: (r) => csvAmount(r.debit) },
+      { label: "Credit (₹)", value: (r) => csvAmount(r.credit) },
+      { label: "Balance (₹)", value: (r) => csvAmount(r.balance) },
+    ];
+    const totalsRow = [
+      "TOTAL", "", "", "",
+      csvAmount(filteredTotals.totalDebit),
+      csvAmount(filteredTotals.totalCredit),
+      csvAmount(filteredTotals.totalBalance),
+    ];
+    const range = fetchedRange || { dateFrom, dateTo };
+    downloadCsv(
+      `rent_ledger_${range.dateFrom}_to_${range.dateTo}${filenamePart(tenantFilter)}${filenamePart(locationFilter)}.csv`,
+      columns,
+      filteredLedgers,
+      [totalsRow]
+    );
+  };
 
   const formatDateDisplay = (dateStr) => {
     if (!dateStr) return "-";
@@ -187,7 +218,8 @@ const RentLedgers = () => {
             </div>
           </div>
 
-          <div>
+          <div className="flex items-center gap-3">
+            <DownloadCsvButton onClick={handleDownloadCsv} disabled={loading || filteredLedgers.length === 0} />
             <button
               type="button"
               onClick={() => navigate("/ledgers/rent/new")}
