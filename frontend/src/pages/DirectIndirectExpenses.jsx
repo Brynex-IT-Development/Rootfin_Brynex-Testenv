@@ -411,8 +411,9 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
   const isSubscription =
     expenseType === "indirect" && /^it( related| and internet)? expenses$/i.test((category || "").trim());
   const needsLedgerDate = isBuildingRent || isVendor || isSubscription;
-  // Building Rent can be saved without an attachment
-  const attachmentRequired = !isBuildingRent;
+  // Building Rent, Investors withdrawal and Investors Distribution can be saved
+  // without an attachment (same rule as the backend)
+  const attachmentRequired = !isBuildingRent && !isInvestorEntry;
   const branchOptions = isVendor ? vendorLocations : fallbackLocations;
   const [ledgerDate, setLedgerDate] = useState(localToday);
 

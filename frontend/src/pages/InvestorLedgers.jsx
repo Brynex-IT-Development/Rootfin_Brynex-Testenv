@@ -240,6 +240,15 @@ const InvestorLedgers = () => {
               payment: csvAmount(row.totalPaid),
               balance: csvAmount(row.balance),
             },
+            ...(row.paidBefore > 0
+              ? [{
+                  ...base,
+                  type: "Opening Balance",
+                  payment: csvAmount(row.paidBefore),
+                  balance: csvAmount(row.openingBalance),
+                  remarks: `Payments before ${fetchedWith?.dateFrom || dateFrom}`,
+                }]
+              : []),
             ...(row.payments || []).map((p) => ({
               ...base,
               type: "Payment",
@@ -470,7 +479,7 @@ const InvestorLedgers = () => {
                     <th className={th}>Capital (%)</th>
                     <th className={th} title="Distribution Value × Capital %">Investor Profit</th>
                     <th className={th}>Payment</th>
-                    <th className={th} title="Investor Profit − Payment">Balance</th>
+                    <th className={th} title="Investor Profit − all payments up to the To Date">Balance</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100 text-[13px] text-gray-700">
@@ -495,10 +504,20 @@ const InvestorLedgers = () => {
                             </tr>
                             {isOpen && (
                               <>
+                                {/* Payments before the From Date: not listed, but in the Balance */}
+                                {row.paidBefore > 0 && (
+                                  <tr className={subRow}>
+                                    <td className="border-r border-gray-100"></td>
+                                    <td className={`${sub} whitespace-nowrap text-gray-500`}>Before {formatDateDisplay(fetchedWith?.dateFrom)}</td>
+                                    <td colSpan={5} className={`${sub} text-xs text-gray-400`}>Opening balance (payments before the From Date)</td>
+                                    <td className={`${sub} text-gray-500`}>{formatCurrency(row.paidBefore)}</td>
+                                    <td className={`${sub} text-gray-500`}>{formatCurrency(row.openingBalance)}</td>
+                                  </tr>
+                                )}
                                 {(row.payments || []).length === 0 && (
                                   <tr className={subRow}>
                                     <td colSpan={COLS} className="py-3 px-4 text-center text-xs text-gray-400">
-                                      No payments up to the selected To Date.
+                                      No payments between the selected dates.
                                     </td>
                                   </tr>
                                 )}

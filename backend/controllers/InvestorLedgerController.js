@@ -231,16 +231,17 @@ const getInvestorExpenses = async (investors, category, to) => {
 
 /**
  * Investments matching the Store / Investor filters (one per investor per
- * store), each with its expenses in `category` up to the To Date and a running
- * balance from `startOf(investor)`.
- *  - byEntryDate (Share Capital): the From/To dates pick the withdrawals. A row is
- *    listed only when it has one in the range; `entries` / `total` are the ones in
- *    the range, while `balance` is as of the To Date (all withdrawals up to then).
- *  - Otherwise (Share Distribution): a row is listed when its investment date, or
- *    any entry, falls in the range, with every entry up to the To Date. The Investor filter is the
- * Investor ID, so it covers every store that investor has invested in.
+ * store), each with its expenses in `category` and a running balance from
+ * `startOf(investor)`. The Investor filter is the Investor ID, so it covers
+ * every store that investor has invested in.
+ *  - `entries` / `total`: only the entries dated between the From and To dates.
+ *  - `paidBefore` / `openingBalance`: entries before the From Date, and the
+ *    balance left after them (the balance the range starts from).
+ *  - `balance`: as of the To Date, counting every entry up to then.
+ * A row is listed when it has an entry in the range; with `listNewInvestments`
+ * (Share Distribution) also when its investment date is in the range.
  */
-const buildLedgerRows = async (params, category, startOf, { byEntryDate = false } = {}) => {
+const buildLedgerRows = async (params, category, startOf, { listNewInvestments = false } = {}) => {
   const { locCode, investorCode } = params;
   const query = {};
   if (locCode && locCode !== "all") query.locCode = String(locCode);
@@ -258,14 +259,20 @@ const buildLedgerRows = async (params, category, startOf, { byEntryDate = false 
         running = round2(running - e.amount);
         return { ...e, balance: running };
       });
-      const entries = byEntryDate ? upToTo.filter((e) => inRange(e.date, from, to)) : upToTo;
-      // Balance as of the To Date, counting every entry up to then
-      return { inv, start, entries, total: sum(entries), balance: round2(start - sum(upToTo)) };
+      const before = from ? upToTo.filter((e) => new Date(e.date) < from) : [];
+      const entries = upToTo.filter((e) => inRange(e.date, from, to));
+      return {
+        inv,
+        start,
+        entries,
+        total: sum(entries),
+        paidBefore: sum(before),
+        openingBalance: round2(start - sum(before)),
+        balance: round2(start - sum(upToTo)),
+      };
     })
-    .filter(({ inv, entries }) =>
-      byEntryDate
-        ? entries.length > 0
-        : inRange(inv.investmentDate, from, to) || entries.some((e) => inRange(e.date, from, to))
+    .filter(
+      ({ inv, entries }) => entries.length > 0 || (listNewInvestments && inRange(inv.investmentDate, from, to))
     );
 };
 
@@ -278,9 +285,7 @@ const lastDate = (entries) => (entries.length ? entries[entries.length - 1].date
  */
 export const getShareCapitalLedger = async (req, res) => {
   try {
-    const rows = await buildLedgerRows(req.query, WITHDRAWAL_CATEGORY, (inv) => Number(inv.investment) || 0, {
-      byEntryDate: true,
-    });
+    const rows = await buildLedgerRows(req.query, WITHDRAWAL_CATEGORY, (inv) => Number(inv.investment) || 0);
 
     const data = rows.map(({ inv, entries, total, balance }) => ({
       ...inv,
@@ -311,16 +316,19 @@ const investorProfit = (inv) =>
   round2(((Number(inv.investment) || 0) * (Number(inv.capitalPercent) || 0)) / 100);
 
 /**
- * Share Distribution ledger: the same rows as Share Capital (one per investor
- * per store).
+ * Share Distribution ledger: one row per investor per store with a payment
+ * ("Investors Distribution" expense) dated in the From/To range, or invested in it.
  * Distribution Value = Investment; Investor Profit = Investment x Capital %;
- * Payments = "Investors Distribution" expenses; Balance = Investor Profit - Payments.
+ * Payment = payments in the range; Balance = Investor Profit - all payments up
+ * to the To Date (payments before the From Date are in `paidBefore`).
  */
 export const getShareDistributionLedger = async (req, res) => {
   try {
-    const rows = await buildLedgerRows(req.query, DISTRIBUTION_CATEGORY, investorProfit);
+    const rows = await buildLedgerRows(req.query, DISTRIBUTION_CATEGORY, investorProfit, {
+      listNewInvestments: true,
+    });
 
-    const data = rows.map(({ inv, start, entries, total, balance }) => ({
+    const data = rows.map(({ inv, start, entries, total, paidBefore, openingBalance, balance }) => ({
       _id: inv._id,
       investorCode: inv.investorCode,
       name: inv.name,
@@ -332,6 +340,8 @@ export const getShareDistributionLedger = async (req, res) => {
       investorProfit: start,
       payments: entries,
       totalPaid: total,
+      paidBefore,
+      openingBalance,
       lastPaymentDate: lastDate(entries),
       balance,
     }));

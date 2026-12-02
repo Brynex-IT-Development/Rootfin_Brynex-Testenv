@@ -137,10 +137,13 @@ export const CreatePayment = async (req, res) => {
       return res.status(400).json({ message: "Missing required fields" });
     }
 
-    /* expenses must include an attachment (same rule as frontend),
-       except Building Rent (saved with category "Rent"), where it is optional */
-    const isBuildingRent = /^(building\s+|store\s+)?rent$/i.test(String(category || "").trim());
-    if (type === "Expense" && !attachment && !isBuildingRent) {
+    /* expenses must include an attachment (same rule as frontend), except
+       Building Rent (saved with category "Rent"), Investors withdrawal and
+       Investors Distribution, where it is optional */
+    const categoryText = String(category || "").trim();
+    const isBuildingRent = /^(building\s+|store\s+)?rent$/i.test(categoryText);
+    const isInvestorEntry = /^investors?\s+(withdrawals?|distributions?)$/i.test(categoryText);
+    if (type === "Expense" && !attachment && !isBuildingRent && !isInvestorEntry) {
       return res.status(400).json({ message: "Attachment required for expense" });
     }
 
