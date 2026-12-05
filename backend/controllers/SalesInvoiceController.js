@@ -2,6 +2,7 @@ import SalesInvoice from "../model/SalesInvoice.js";
 import { nextGlobalSalesInvoice } from "../utils/nextSalesInvoice.js";
 import { updateStockOnInvoiceCreate, reverseStockOnInvoiceDelete } from "../utils/ultraEnhancedStockManagement.js";
 import { validateStockBeforeInvoice, validateStockAfterInvoice } from "../utils/stockValidationSystem.js";
+import { computeInvoiceStockChanges } from "../utils/invoiceStockDiff.js";
 import Transaction from "../model/Transaction.js";
 import User from "../model/UserModel.js";
 import mongoose from "mongoose";
@@ -599,6 +600,9 @@ export const updateSalesInvoice = async (req, res) => {
       }
     }
 
+    // Keep the pre-edit version so stock can be adjusted by the difference
+    const previousInvoice = await SalesInvoice.findById(id).lean();
+
     const invoice = await SalesInvoice.findByIdAndUpdate(
       id,
       req.body,
@@ -611,10 +615,29 @@ export const updateSalesInvoice = async (req, res) => {
         .json({ message: "Sales invoice not found" });
     }
 
+    const isReturnUpdate = req.body.returnStatus === "partial" || req.body.returnStatus === "full";
+
+    // ✅ ADJUST STOCK FOR CHANGED LINE ITEMS
+    // A return-triggered update only shrinks the original invoice; the return
+    // invoice it accompanies has already put that stock back.
+    if (!isReturnUpdate && Array.isArray(req.body.lineItems) && previousInvoice) {
+      try {
+        const { toDeduct, toRestore } = computeInvoiceStockChanges(previousInvoice, invoice.toObject());
+        for (const [warehouse, items] of Object.entries(toRestore)) {
+          await reverseStockOnInvoiceDelete(items, warehouse);
+        }
+        for (const [warehouse, items] of Object.entries(toDeduct)) {
+          await updateStockOnInvoiceCreate(items, warehouse);
+        }
+      } catch (stockError) {
+        console.error("❌ Error adjusting stock for edited invoice:", stockError);
+        // Don't fail the invoice update if the stock adjustment fails
+      }
+    }
+
     // ✅ UPDATE CORRESPONDING FINANCIAL TRANSACTION
     // Skip payment field updates when this is a return-triggered update (returnStatus set)
     // to preserve the original invoice's cash/bank/upi/amount in the day book
-    const isReturnUpdate = req.body.returnStatus === "partial" || req.body.returnStatus === "full";
     try {
       if (isReturnUpdate) {
         // Do NOT update billValue on the original invoice's transaction when a return is processed.
@@ -695,13 +718,14 @@ export const deleteSalesInvoice = async (req, res) => {
       });
     }
 
-    // ✅ REVERSE STOCK FOR BOOKING INVOICES
+    // ✅ PUT BACK THE STOCK THIS INVOICE TOOK OUT
+    // Uses the same warehouse resolution as invoice creation and edits.
     try {
-      if (invoiceToDelete.category === "booking" && invoiceToDelete.lineItems && invoiceToDelete.lineItems.length > 0) {
-        const warehouse = invoiceToDelete.warehouse || "Warehouse";
-        await reverseStockOnInvoiceDelete(invoiceToDelete.lineItems, warehouse);
-        console.log("✅ Stock reversed successfully for deleted booking invoice");
+      const { toRestore } = computeInvoiceStockChanges(invoiceToDelete.toObject(), null);
+      for (const [warehouse, items] of Object.entries(toRestore)) {
+        await reverseStockOnInvoiceDelete(items, warehouse);
       }
+      console.log("✅ Stock restored for deleted invoice:", invoiceToDelete.invoiceNumber);
     } catch (stockError) {
       console.error("❌ Error reversing stock:", stockError);
       // Don't fail the deletion if stock reversal fails

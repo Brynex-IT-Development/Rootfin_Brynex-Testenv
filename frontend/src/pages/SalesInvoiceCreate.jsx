@@ -2249,7 +2249,14 @@ Customer Service Available`;
           
           // Set line items
           if (invoiceData.lineItems && invoiceData.lineItems.length > 0) {
-            setLineItems(invoiceData.lineItems);
+            // Saved line items have no `id`; every row handler (remove, edit,
+            // select) looks rows up by it, so give each row its own.
+            setLineItems(
+              invoiceData.lineItems.map((lineItem) => ({
+                ...lineItem,
+                id: lineItem.id || (lineItem._id ? String(lineItem._id) : blankLineItem().id),
+              }))
+            );
           }
           
           // Set discount

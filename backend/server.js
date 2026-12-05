@@ -45,6 +45,8 @@ fs.existsSync(envFile) ? dotenv.config({ path: envFile }) : dotenv.config();
 
 const app  = express();
 const PORT = process.env.PORT || 7000;
+// 'mongodb', 'postgresql', or 'both' (any letter case, e.g. MongoDB)
+const DB_TYPE = (process.env.DB_TYPE || 'mongodb').trim().toLowerCase();
 
 setupSwagger(app);
 
@@ -122,12 +124,12 @@ app.get("/api/db-status", async (_req, res) => {
   try {
     const status = {
       environment: process.env.NODE_ENV || 'development',
-      dbType: process.env.DB_TYPE || 'mongodb',
+      dbType: DB_TYPE,
       databases: {}
     };
 
     // Check PostgreSQL
-    if (process.env.DB_TYPE === 'postgresql' || process.env.DB_TYPE === 'both') {
+    if (DB_TYPE === 'postgresql' || DB_TYPE === 'both') {
       try {
         const { getSequelize } = await import('./db/postgresql.js');
         const sequelize = getSequelize();
@@ -146,7 +148,7 @@ app.get("/api/db-status", async (_req, res) => {
     }
 
     // Check MongoDB
-    if (process.env.DB_TYPE === 'mongodb' || process.env.DB_TYPE === 'both') {
+    if (DB_TYPE === 'mongodb' || DB_TYPE === 'both') {
       const mongoose = await import('mongoose');
       status.databases.mongodb = {
         connected: mongoose.default.connection.readyState === 1,
@@ -161,8 +163,6 @@ app.get("/api/db-status", async (_req, res) => {
 });
 
 // ── start server ────────────────────────────────────────────
-// Database configuration: can use 'mongodb', 'postgresql', or 'both'
-const DB_TYPE = (process.env.DB_TYPE || 'mongodb').toLowerCase(); // 'mongodb', 'postgresql', or 'both'
 
 app.listen(PORT, async () => {
   try {
