@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { Users, Plus, ChevronRight, ChevronDown, ChevronLeft, Pencil, Trash2, Mail, Phone, MapPin, ShieldCheck, Eye } from "lucide-react";
+import { Users, Plus, ChevronRight, ChevronDown, ChevronLeft, Pencil, Trash2, Mail, Phone, MapPin, ShieldCheck, Eye, Landmark } from "lucide-react";
 import baseUrl from "../api/api";
 import { useSidebar } from "../hooks/useSidebar.js";
 
@@ -59,6 +59,7 @@ const ExistingUsers = () => {
     const [editEmail, setEditEmail] = useState("");
     const [editPhone, setEditPhone] = useState("");
     const [editGst, setEditGst] = useState("");
+    const [editBankName, setEditBankName] = useState("");
     const [editLocCode, setEditLocCode] = useState("");
     const [editAddress, setEditAddress] = useState("");
     const [editPower, setEditPower] = useState("normal");
@@ -115,6 +116,7 @@ const ExistingUsers = () => {
         setEditEmail(user.email);
         setEditPhone(user.phone || "");
         setEditGst(user.gst || "");
+        setEditBankName(user.bankName || "");
         setEditLocCode(user.locCode || "");
         setEditAddress(user.address || "");
         setEditPower(user.power);
@@ -143,6 +145,7 @@ const ExistingUsers = () => {
                 email: editEmail,
                 phone: editPhone,
                 gst: editGst,
+                bankName: editBankName.trim(),
                 locCode: editLocCode,
                 address: editAddress,
                 power: editPower,
@@ -381,6 +384,17 @@ const ExistingUsers = () => {
                                 </div>
                             </div>
 
+                            {/* Bank */}
+                            <div className="flex items-start gap-4">
+                                <div className="bg-purple-600 p-2.5 rounded-lg flex-shrink-0">
+                                    <Landmark size={16} className="text-white" />
+                                </div>
+                                <div>
+                                    <p className="text-xs text-gray-400 uppercase tracking-wider">Bank Name</p>
+                                    <p className="text-gray-800 font-medium mt-0.5">{viewUser.bankName || "—"}</p>
+                                </div>
+                            </div>
+
                             {/* Assigned Stores */}
                             {viewUser.allowedLocCodes?.length > 0 && (
                                 <div className="pt-2">
@@ -469,11 +483,17 @@ const ExistingUsers = () => {
                                         className="w-full px-3 py-2.5 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-purple-500" />
                                 </div>
                             </div>
-                            <div className="grid grid-cols-2 gap-4">
+                            <div className="grid grid-cols-3 gap-4">
                                 <div>
                                     <label className="block text-xs font-semibold text-gray-600 uppercase mb-1.5">Loc Code</label>
                                     <input value={editLocCode} onChange={(e) => setEditLocCode(e.target.value)}
                                         placeholder="102"
+                                        className="w-full px-3 py-2.5 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-purple-500" />
+                                </div>
+                                <div>
+                                    <label className="block text-xs font-semibold text-gray-600 uppercase mb-1.5">Bank Name</label>
+                                    <input value={editBankName} onChange={(e) => setEditBankName(e.target.value)}
+                                        placeholder="HDFC Bank"
                                         className="w-full px-3 py-2.5 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-purple-500" />
                                 </div>
                                 <div>

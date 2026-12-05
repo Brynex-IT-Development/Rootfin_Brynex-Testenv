@@ -6,8 +6,9 @@ import mongoose from "mongoose";
 // Record Expense → Indirect Expense ("Investors withdrawal" / "Investors
 // Distribution"), see controllers/InvestorLedgerController.js.
 //   Share Capital:      balance = investment - withdrawals
-//   Share Distribution: distribution value = investment;
-//                       investor profit = investment x capitalPercent / 100;
+//   Share Distribution: distribution value = typed in on the Share Distribution
+//                       tab (not the investment; null until set);
+//                       investor profit = distribution value x capitalPercent / 100;
 //                       balance = investor profit - payments
 const investorSchema = new mongoose.Schema(
   {
@@ -20,6 +21,8 @@ const investorSchema = new mongoose.Schema(
     investmentDate: { type: Date, required: true },
     investment: { type: Number, required: true, min: 0 },
     capitalPercent: { type: Number, required: true, min: 0, max: 100 },
+    // Amount the store distributes, set per investor per store from the ledger
+    distributionValue: { type: Number, default: null, min: 0 },
     remarks: { type: String, default: "", trim: true },
     createdBy: { type: String, default: "" },
   },

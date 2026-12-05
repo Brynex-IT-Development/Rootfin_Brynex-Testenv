@@ -309,15 +309,20 @@ export const getShareCapitalLedger = async (req, res) => {
   }
 };
 
+// null when not set yet (shown as "Not set"; counts as 0)
+const distributionValueOf = (inv) =>
+  inv.distributionValue === null || inv.distributionValue === undefined ? null : Number(inv.distributionValue) || 0;
+
 const investorProfit = (inv) =>
-  round2(((Number(inv.investment) || 0) * (Number(inv.capitalPercent) || 0)) / 100);
+  round2(((distributionValueOf(inv) || 0) * (Number(inv.capitalPercent) || 0)) / 100);
 
 /**
  * Share Distribution ledger: one row per investor per store with a payment
  * ("Investors Distribution" expense) dated in the From/To range, or invested in it.
- * Distribution Value = Investment; Investor Profit = Investment x Capital %;
- * Payment = payments in the range; Balance = Investor Profit - Payment. Payments
- * outside the From/To dates are not shown or counted.
+ * Distribution Value = the amount typed in on the row (see setDistributionValue);
+ * Investor Profit = Distribution Value x Capital %; Payment = payments in the
+ * range; Balance = Investor Profit - Payment. Payments outside the From/To dates
+ * are not shown or counted.
  */
 export const getShareDistributionLedger = async (req, res) => {
   try {
@@ -333,7 +338,8 @@ export const getShareDistributionLedger = async (req, res) => {
       storeName: inv.storeName,
       locCode: inv.locCode,
       investmentDate: inv.investmentDate,
-      distributionValue: Number(inv.investment) || 0,
+      investment: Number(inv.investment) || 0,
+      distributionValue: distributionValueOf(inv),
       capitalPercent: Number(inv.capitalPercent) || 0,
       investorProfit: start,
       payments: entries,
@@ -344,7 +350,7 @@ export const getShareDistributionLedger = async (req, res) => {
 
     const totals = data.reduce(
       (acc, r) => {
-        acc.totalDistribution += r.distributionValue;
+        acc.totalDistribution += r.distributionValue || 0;
         acc.totalProfit += r.investorProfit;
         acc.totalPaid += r.totalPaid;
         acc.totalBalance += r.balance;
@@ -357,6 +363,44 @@ export const getShareDistributionLedger = async (req, res) => {
   } catch (error) {
     console.error("Error fetching share distribution ledger:", error);
     res.status(500).json({ success: false, message: "Server error fetching share distributions", error: error.message });
+  }
+};
+
+/**
+ * Sets the Distribution Value of one investor in one store (the Share
+ * Distribution row). Body: { distributionValue } — a number >= 0, or
+ * null / "" to clear it back to "Not set".
+ */
+export const setDistributionValue = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (badId(id)) return notFound(res);
+
+    const raw = req.body?.distributionValue;
+    let value = null;
+    if (raw !== null && raw !== undefined && String(raw).trim() !== "") {
+      value = Number(raw);
+      if (!Number.isFinite(value) || value < 0) {
+        return res.status(400).json({ success: false, message: "Distribution value must be 0 or more." });
+      }
+      value = round2(value);
+    }
+
+    const investor = await Investor.findByIdAndUpdate(
+      id,
+      { $set: { distributionValue: value } },
+      { new: true, runValidators: true }
+    ).lean();
+    if (!investor) return notFound(res);
+
+    res.status(200).json({
+      success: true,
+      message: "Distribution value saved",
+      data: { _id: investor._id, distributionValue: investor.distributionValue, investorProfit: investorProfit(investor) },
+    });
+  } catch (error) {
+    console.error("Error saving distribution value:", error);
+    res.status(500).json({ success: false, message: "Server error saving distribution value", error: error.message });
   }
 };
 

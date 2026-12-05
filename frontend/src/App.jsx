@@ -72,8 +72,6 @@ import PaymentsMade from "./pages/PaymentsMade.jsx";
 import VendorCredits from "./pages/VendorCredits.jsx";
 import VendorCreditDetail from "./pages/VendorCreditDetail.jsx";
 import SalesReport from "./pages/SalesReport.jsx";
-import SalesByInvoiceReport from "./pages/SalesByInvoiceReport.jsx";
-import SalesByGroupReport from "./pages/SalesByGroupReport.jsx";
 import InventoryReport from "./pages/InventoryReport.jsx";
 import ReorderAlerts from "./pages/ReorderAlerts.jsx";
 import Income from "./pages/Income.jsx";
@@ -354,8 +352,9 @@ const App = () => {
           <Route path="/purchase/vendors/:id" element={currentuser ? <PurchaseVendorDetail /> : <Navigate to="/login" />} />
 
           {/* Reports */}
-          <Route path="/reports/sales-by-invoice" element={currentuser ? <DaybookGuard><SalesByInvoiceReport /></DaybookGuard> : <Navigate to="/login" />} />
-          <Route path="/reports/sales-by-group" element={currentuser ? <DaybookGuard><SalesByGroupReport /></DaybookGuard> : <Navigate to="/login" />} />
+          {/* Sales by Invoice / Sales by Group now live inside the Sales Report */}
+          <Route path="/reports/sales-by-invoice" element={<Navigate to="/reports/sales?type=by-invoice" replace />} />
+          <Route path="/reports/sales-by-group" element={<Navigate to="/reports/sales?type=by-group" replace />} />
           <Route path="/reports/sales" element={currentuser ? <DaybookGuard><SalesReport /></DaybookGuard> : <Navigate to="/login" />} />
           <Route path="/reports/inventory" element={currentuser ? <DaybookGuard><InventoryReport /></DaybookGuard> : <Navigate to="/login" />} />
           <Route path="/reports/income-expense" element={currentuser ? <DaybookGuard><IncomeExpenseReport /></DaybookGuard> : <Navigate to="/login" />} />

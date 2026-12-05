@@ -19,6 +19,7 @@ const EditUser = () => {
     const [address, setAddress] = useState("");
     const [phone, setPhone] = useState("");
     const [gst, setGst] = useState("");
+    const [bankName, setBankName] = useState("");
     const [power, setPower] = useState("normal");
     const [role, setRole] = useState("");
     const [allowedLocCodes, setAllowedLocCodes] = useState([]);
@@ -33,6 +34,7 @@ const EditUser = () => {
             setAddress(storeFromState.address || "");
             setPhone(storeFromState.phone || "");
             setGst(storeFromState.gst || "");
+            setBankName(storeFromState.bankName || "");
             setPower(storeFromState.power);
             setRole(storeFromState.role || "");
             setAllowedLocCodes(storeFromState.allowedLocCodes || []);
@@ -60,6 +62,7 @@ const EditUser = () => {
             address,
             phone,
             gst,
+            bankName: bankName.trim(),
             power,
             role: role || undefined,
             allowedLocCodes: role === "cluster_manager" ? allowedLocCodes : [],
@@ -209,6 +212,19 @@ const EditUser = () => {
                                 value={gst}
                                 onChange={(e) => setGst(e.target.value)}
                                 placeholder="e.g., 29ABCDE1234F1Z5"
+                                className="w-full p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#016E5B] focus:border-none outline-none"
+                            />
+                        </div>
+
+                        <div>
+                            <label className="block mb-2 font-semibold text-gray-700">
+                                Bank Name
+                            </label>
+                            <input
+                                type="text"
+                                value={bankName}
+                                onChange={(e) => setBankName(e.target.value)}
+                                placeholder="e.g., HDFC Bank"
                                 className="w-full p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#016E5B] focus:border-none outline-none"
                             />
                         </div>

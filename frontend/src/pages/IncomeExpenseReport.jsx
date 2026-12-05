@@ -17,6 +17,13 @@ const firstOfMonth = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
 };
 
+// Dropdown-style filter buttons (Categories, Store / Department). index.css
+// forces every non-submit <button> to display:inline-block, inherit its
+// font-size and have a transparent border; the "!" utilities win over that,
+// so the arrow stays on the same line and the box matches the date inputs.
+const filterButtonClass =
+  "w-full h-[38px] bg-white border! border-gray-300! rounded-lg px-3 text-xs! leading-none font-medium text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600! transition-all shadow-sm cursor-pointer text-left flex! items-center justify-between gap-2";
+
 const STORE_LIST = [
   { locName: "Dappr Squad", locCode: "555" },
   { locName: "G-Edappal", locCode: "707" },
@@ -241,7 +248,9 @@ export default function IncomeExpenseReport() {
   const [toDate, setToDate] = useState(today());
   const [filterCategories, setFilterCategories] = useState([]);
   const [showCategoryDropdown, setShowCategoryDropdown] = useState(false);
-  const [selectedStore, setSelectedStore] = useState("all");
+  // Store / Department filter: the picked locCodes; empty = all of them
+  const [selectedStores, setSelectedStores] = useState([]);
+  const [showStoreDropdown, setShowStoreDropdown] = useState(false);
 
   const [incomeRows, setIncomeRows] = useState([]);
   const [returnableIncomeRows, setReturnableIncomeRows] = useState([]);
@@ -265,6 +274,10 @@ export default function IncomeExpenseReport() {
       if (categoryDropdown && !categoryDropdown.contains(event.target)) {
         setShowCategoryDropdown(false);
       }
+      const storeDropdown = document.getElementById('store-dropdown-container');
+      if (storeDropdown && !storeDropdown.contains(event.target)) {
+        setShowStoreDropdown(false);
+      }
     };
 
     document.addEventListener('mousedown', handleClickOutside);
@@ -275,10 +288,49 @@ export default function IncomeExpenseReport() {
   const ALL_LOC_CODES = isClusterManager
     ? clusterAllowedLocCodes
     : STORE_LIST.map(s => s.locCode);
-  const ALL_STORES_ONLY = ALL_LOC_CODES.filter(lc => !DEPT_LOC_CODES.includes(lc));
-  const ALL_DEPTS_ONLY = ALL_LOC_CODES.filter(lc => DEPT_LOC_CODES.includes(lc));
+  // Choices in the Store / Department filter
+  const storeOptions = isClusterManager
+    ? STORE_LIST.filter((s) => clusterAllowedLocCodes.includes(s.locCode) && !DEPT_LOC_CODES.includes(s.locCode))
+    : STORE_LIST.filter((s) => !DEPT_LOC_CODES.includes(s.locCode));
+  const deptOptions = (isAdmin || isSuperAdmin || isFinancialHead)
+    ? STORE_LIST.filter((s) => DEPT_LOC_CODES.includes(s.locCode))
+    : [];
+  const storeOptionCodes = storeOptions.map((s) => s.locCode);
+  const deptOptionCodes = deptOptions.map((s) => s.locCode);
+  const allChoiceLabel = isClusterManager ? "All My Stores" : "All (Stores & Departments)";
 
-  const locCode = canSelectStore ? selectedStore : (user.locCode || "");
+  const sameCodes = (a, b) => a.length === b.length && a.every((c) => b.includes(c));
+  const hasAllCodes = (codes) => codes.length > 0 && codes.every((c) => selectedStores.includes(c));
+
+  const toggleStoreCode = (code) =>
+    setSelectedStores((prev) => (prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]));
+
+  // Ticks or unticks a whole group (Stores / Departments)
+  const toggleStoreGroup = (codes) =>
+    setSelectedStores((prev) =>
+      codes.every((c) => prev.includes(c))
+        ? prev.filter((c) => !codes.includes(c))
+        : [...prev, ...codes.filter((c) => !prev.includes(c))]
+    );
+
+  const storeName = (code) => STORE_LIST.find((s) => s.locCode === code)?.locName || code;
+
+  // Short text for the dropdown button
+  const getStoreSelectionLabel = () => {
+    if (selectedStores.length === 0) return allChoiceLabel;
+    if (sameCodes(selectedStores, storeOptionCodes)) return isClusterManager ? "All My Stores" : "All Stores";
+    if (deptOptionCodes.length && sameCodes(selectedStores, deptOptionCodes)) return "All Departments";
+    if (selectedStores.length === 1) return storeName(selectedStores[0]);
+    return `${selectedStores.length} selected`;
+  };
+
+  // Full text for the printed report header
+  const getStoreFilterText = () => {
+    const label = getStoreSelectionLabel();
+    return selectedStores.length > 1 && label.endsWith("selected")
+      ? selectedStores.map(storeName).join(", ")
+      : label;
+  };
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -301,14 +353,17 @@ export default function IncomeExpenseReport() {
         } catch (e) { console.warn("TWS fetch error:", url, e.message); return {}; }
       };
 
-      let locCodesToFetch = [locCode];
-      if (locCode === "all" || !locCode) {
-        locCodesToFetch = ALL_LOC_CODES;
-      } else if (locCode === "all_stores") {
-        locCodesToFetch = ALL_STORES_ONLY;
-      } else if (locCode === "all_depts") {
-        locCodesToFetch = ALL_DEPTS_ONLY;
-      }
+      // Store users: their own store. Others: the ticked stores, or all of them.
+      const locCodesToFetch = !canSelectStore
+        ? (user.locCode ? [String(user.locCode)] : [])
+        : selectedStores.length > 0
+          ? selectedStores
+          : ALL_LOC_CODES;
+      // "All" for admins / financial head: one LocCode=all query covers every
+      // store and department. Cluster managers always query their own stores.
+      const queryAllMongo = canSelectStore && selectedStores.length === 0 && !isClusterManager;
+      // Store code given to rows that come back without one
+      const locCode = locCodesToFetch.length === 1 ? locCodesToFetch[0] : "";
 
       // TWS rental endpoints only exist for retail stores, so exclude department codes
       const twsLocCodes = locCodesToFetch.filter(lc => !DEPT_LOC_CODES.includes(lc));
@@ -329,11 +384,12 @@ export default function IncomeExpenseReport() {
       const cancelData = { dataSet: { data: twsResults.flatMap((r, i) => withLoc(r[3]?.dataSet?.data, twsLocCodes[i])) } };
 
       let mongoJson = { data: [] };
-      if (locCode === "all" || (!locCode && canSelectStore)) {
+      if (queryAllMongo) {
         // Query LocCode=all directly for 100% complete Mongo transactions across all stores & departments
         const mongoRes = await fetch(`${API}/user/Getpayment?LocCode=all&DateFrom=${fromDate}&DateTo=${toDate}`);
         mongoJson = mongoRes.ok ? await mongoRes.json() : {};
-      } else if (locCode === "all_stores" || locCode === "all_depts" || (isClusterManager && (!locCode || locCode === "all"))) {
+      } else if (locCodesToFetch.length > 1) {
+        // Several stores: one query each (a transaction has one locCode, so no overlap)
         const mongoResults = await Promise.all(
           locCodesToFetch.map(lc =>
             fetch(`${API}/user/Getpayment?LocCode=${lc}&DateFrom=${fromDate}&DateTo=${toDate}`)
@@ -343,7 +399,7 @@ export default function IncomeExpenseReport() {
         );
         const merged = mongoResults.flatMap(r => Array.isArray(r) ? r : (r?.data || []));
         mongoJson = { data: merged };
-      } else {
+      } else if (locCodesToFetch.length === 1) {
         const mongoRes = await fetch(`${API}/user/Getpayment?LocCode=${locCode}&DateFrom=${fromDate}&DateTo=${toDate}`);
         mongoJson = mongoRes.ok ? await mongoRes.json() : {};
       }
@@ -555,7 +611,7 @@ export default function IncomeExpenseReport() {
     } finally {
       setLoading(false);
     }
-  }, [fromDate, toDate, locCode]);
+  }, [fromDate, toDate, selectedStores]);
 
   // Group: category -> subCategory -> { transactions, totals }
   const buildGrouped = (rows) => {
@@ -942,7 +998,7 @@ export default function IncomeExpenseReport() {
       <body>
         <div class="header">
           <h1>Income &amp; Expenses Report</h1>
-          <p>Period: ${fromDate} to ${toDate} | Filter Store: ${selectedStore === "all" ? "All Stores & Departments" : getBranchName(selectedStore)} | Categories: ${filterCategories.length === 0 ? "All" : filterCategories.join(", ")}</p>
+          <p>Period: ${fromDate} to ${toDate} | Filter Store: ${getStoreFilterText()} | Categories: ${filterCategories.length === 0 ? "All" : filterCategories.join(", ")}</p>
         </div>
         ${summaryCardsHtml}
         ${tableHtml}
@@ -1340,9 +1396,12 @@ export default function IncomeExpenseReport() {
               <button
                 type="button"
                 onClick={() => setShowCategoryDropdown(!showCategoryDropdown)}
-                className="w-full h-[38px] bg-white border-2 border-gray-600 rounded-lg px-3 text-xs font-medium text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 transition-all shadow-sm cursor-pointer text-left"
+                className={filterButtonClass}
               >
-                {filterCategories.length === 0 ? "All Categories" : `${filterCategories.length} selected`}
+                <span className="truncate">
+                  {filterCategories.length === 0 ? "All Categories" : `${filterCategories.length} selected`}
+                </span>
+                <ChevronDown size={14} className={`shrink-0 text-gray-500 transition-transform ${showCategoryDropdown ? "rotate-180" : ""}`} />
               </button>
 
               {/* Dropdown Menu */}
@@ -1369,44 +1428,86 @@ export default function IncomeExpenseReport() {
               )}
             </div>
 
-            {/* Store & Department Combined Dropdown */}
+            {/* Store & Department Multi-Select (none ticked = all) */}
             {canSelectStore && (
-              <div className="flex-1 min-w-[200px]">
+              <div className="flex-1 min-w-[200px] relative" id="store-dropdown-container">
                 <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wider mb-1">
                   Store / Department
                 </label>
-                <select
-                  value={selectedStore}
-                  onChange={(e) => setSelectedStore(e.target.value)}
-                  className="w-full h-[38px] bg-white border border-gray-300 rounded-lg px-3 text-xs font-medium text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 transition-all shadow-sm cursor-pointer"
+                <button
+                  type="button"
+                  onClick={() => setShowStoreDropdown(!showStoreDropdown)}
+                  title={selectedStores.length > 1 ? selectedStores.map(storeName).join(", ") : undefined}
+                  className={filterButtonClass}
                 >
-                  <option value="all">All (Stores &amp; Departments)</option>
-                  <option value="all_stores">{isClusterManager ? "All My Stores" : "All Stores"}</option>
-                  {(isAdmin || isSuperAdmin || isFinancialHead) && (
-                    <option value="all_depts">All Departments</option>
-                  )}
+                  <span className="truncate">{getStoreSelectionLabel()}</span>
+                  <ChevronDown size={14} className={`shrink-0 text-gray-500 transition-transform ${showStoreDropdown ? "rotate-180" : ""}`} />
+                </button>
 
-                  <optgroup label="Stores">
-                    {(isClusterManager
-                      ? STORE_LIST.filter((s) => clusterAllowedLocCodes.includes(s.locCode) && !DEPT_LOC_CODES.includes(s.locCode))
-                      : STORE_LIST.filter((s) => !DEPT_LOC_CODES.includes(s.locCode))
-                    ).map((s) => (
-                      <option key={s.locCode} value={s.locCode}>
-                        {s.locName}
-                      </option>
+                {showStoreDropdown && (
+                  <div className="absolute top-full left-0 right-0 mt-1 bg-white border border-gray-300 rounded-lg shadow-lg z-50 max-h-[340px] overflow-y-auto min-w-[220px]">
+                    {/* All */}
+                    <label className="flex items-center gap-2 px-3 py-2 hover:bg-gray-50 cursor-pointer border-b border-gray-200">
+                      <input
+                        type="checkbox"
+                        checked={selectedStores.length === 0}
+                        onChange={() => setSelectedStores([])}
+                        className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer"
+                      />
+                      <span className="text-xs font-semibold text-gray-800">{allChoiceLabel}</span>
+                    </label>
+
+                    {/* Stores */}
+                    <label className="flex items-center gap-2 px-3 py-2 bg-gray-50 hover:bg-gray-100 cursor-pointer border-b border-gray-100">
+                      <input
+                        type="checkbox"
+                        checked={hasAllCodes(storeOptionCodes)}
+                        onChange={() => toggleStoreGroup(storeOptionCodes)}
+                        className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer"
+                      />
+                      <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">
+                        {isClusterManager ? "My Stores" : "All Stores"}
+                      </span>
+                    </label>
+                    {storeOptions.map((s) => (
+                      <label key={s.locCode} className="flex items-center gap-2 pl-6 pr-3 py-2 hover:bg-gray-50 cursor-pointer border-b border-gray-100">
+                        <input
+                          type="checkbox"
+                          checked={selectedStores.includes(s.locCode)}
+                          onChange={() => toggleStoreCode(s.locCode)}
+                          className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer"
+                        />
+                        <span className="text-xs text-gray-700">{s.locName}</span>
+                      </label>
                     ))}
-                  </optgroup>
 
-                  {(isAdmin || isSuperAdmin || isFinancialHead) && (
-                    <optgroup label="Departments">
-                      {STORE_LIST.filter((s) => DEPT_LOC_CODES.includes(s.locCode)).map((s) => (
-                        <option key={s.locCode} value={s.locCode}>
-                          {s.locName}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                </select>
+                    {/* Departments */}
+                    {deptOptions.length > 0 && (
+                      <>
+                        <label className="flex items-center gap-2 px-3 py-2 bg-gray-50 hover:bg-gray-100 cursor-pointer border-b border-gray-100">
+                          <input
+                            type="checkbox"
+                            checked={hasAllCodes(deptOptionCodes)}
+                            onChange={() => toggleStoreGroup(deptOptionCodes)}
+                            className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer"
+                          />
+                          <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">All Departments</span>
+                        </label>
+                        {deptOptions.map((s) => (
+                          <label key={s.locCode} className="flex items-center gap-2 pl-6 pr-3 py-2 hover:bg-gray-50 cursor-pointer border-b border-gray-100 last:border-0">
+                            <input
+                              type="checkbox"
+                              checked={selectedStores.includes(s.locCode)}
+                              onChange={() => toggleStoreCode(s.locCode)}
+                              className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer"
+                            />
+                            <span className="text-xs text-gray-700">{s.locName}</span>
+                          </label>
+                        ))}
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1418,7 +1519,7 @@ export default function IncomeExpenseReport() {
                   setFromDate(firstOfMonth());
                   setToDate(today());
                   setFilterCategories([]);
-                  setSelectedStore("all");
+                  setSelectedStores([]);
                   setIncomeRows([]);
                   setReturnableIncomeRows([]);
                   setExpenseRows([]);

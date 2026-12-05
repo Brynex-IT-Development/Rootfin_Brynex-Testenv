@@ -3,7 +3,7 @@ import User from '../model/UserModel.js';
 
 export const SignUp = async (req, res) => {
     try {
-        const { username, email, password, locCode, address, phone, gst, power, role, allowedLocCodes } = req.body;
+        const { username, email, password, locCode, address, phone, gst, bankName, power, role, allowedLocCodes } = req.body;
         console.log(username, email, password, locCode, address, phone, gst, power);
 
         if (!password) {
@@ -28,6 +28,7 @@ export const SignUp = async (req, res) => {
             address: address || '',
             phone: phone || '',
             gst: gst || '',
+            bankName: bankName || '',
             role: role || null,
             allowedLocCodes: role === 'cluster_manager' ? (allowedLocCodes || []) : [],
         });
@@ -136,7 +137,7 @@ export const GetAllUsers = async (req, res) => {
 export const UpdateUser = async (req, res) => {
     try {
         const { id } = req.params;
-        const { username, email, locCode, address, phone, gst, power, password, role, allowedLocCodes } = req.body;
+        const { username, email, locCode, address, phone, gst, bankName, power, password, role, allowedLocCodes } = req.body;
 
         // Validate input
         if (!username || !email) {
@@ -164,6 +165,8 @@ export const UpdateUser = async (req, res) => {
         user.address = address || '';
         user.phone = phone || '';
         user.gst = gst || '';
+        // Only touch bankName when the client sends it, so older clients don't wipe it
+        if (bankName !== undefined) user.bankName = bankName || '';
         user.power = power;
         user.role = role || null;
         user.allowedLocCodes = role === 'cluster_manager' ? (allowedLocCodes || []) : [];
@@ -186,6 +189,7 @@ export const UpdateUser = async (req, res) => {
                 address: user.address,
                 phone: user.phone,
                 gst: user.gst,
+                bankName: user.bankName,
                 power: user.power,
             },
         });
