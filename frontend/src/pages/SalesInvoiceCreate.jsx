@@ -61,8 +61,10 @@ const getStockForWarehouse = (itemData, warehouse) => {
 };
 
 // ItemDropdown Component - filters items by warehouse
-// getReservedQty(itemKey) returns how many of that item the invoice's other rows already hold
-const ItemDropdown = ({ rowId, value, onChange, warehouse, onNewItem, isStoreUser = false, getReservedQty }) => {
+// getReservedQty(itemKey): how many of that item the invoice's other rows hold
+// getCreditQty(itemKey): edit mode, how many the saved invoice already took out of stock
+// rowQuantity: this row's quantity
+const ItemDropdown = ({ rowId, value, onChange, warehouse, onNewItem, isStoreUser = false, getReservedQty, getCreditQty, rowQuantity }) => {
   const API_URL = baseUrl?.baseUrl?.replace(/\/$/, "") || "http://localhost:7000";
   const buttonRef = useRef(null);
   const dropdownRef = useRef(null);
@@ -317,10 +319,20 @@ const ItemDropdown = ({ rowId, value, onChange, warehouse, onNewItem, isStoreUse
     return Math.max(0, availableForSale);
   };
 
-  // What is left for this row after the invoice's other rows take their share
+  const getReserved = (item) => (getReservedQty ? getReservedQty(getItemKey(item)) : 0);
+
+  // What this row may hold: current stock, plus what the saved invoice already
+  // took out (edit mode), minus what the other rows hold
   const getRemainingStock = (item) => {
-    const reserved = getReservedQty ? getReservedQty(getItemKey(item)) : 0;
-    return Math.max(0, getAvailableStock(item) - reserved);
+    const credit = getCreditQty ? getCreditQty(getItemKey(item)) : 0;
+    return Math.max(0, getAvailableStock(item) + credit - getReserved(item));
+  };
+
+  // How many more can still go on the invoice, counting this row's own quantity
+  const getFreeStock = (item) => {
+    const isThisRowsItem = selectedItem && getItemKey(selectedItem) === getItemKey(item);
+    const ownQty = isThisRowsItem ? (parseFloat(rowQuantity) || 0) : 0;
+    return Math.max(0, getRemainingStock(item) - ownQty);
   };
 
   // Auto-select when only one item matches (for barcode scanning)
@@ -414,11 +426,10 @@ const ItemDropdown = ({ rowId, value, onChange, warehouse, onNewItem, isStoreUse
             </div>
           ) : (
             filteredItems.map((item) => {
-              // Stock still free for this row: other rows of this invoice may already hold some
-              const stockOnHand = getAvailableStock(item);
-              const availableStock = getRemainingStock(item);
-              const isOutOfStock = availableStock <= 0;
-              const isAllAdded = isOutOfStock && stockOnHand > 0;
+              // Other rows of this invoice may already hold some of the stock
+              const isOutOfStock = getRemainingStock(item) <= 0;
+              const isAllAdded = isOutOfStock && getReserved(item) > 0;
+              const availableStock = getFreeStock(item);
               const purchaseRate = typeof item.sellingPrice === 'number' ? item.sellingPrice : (typeof item.costPrice === 'number' ? item.costPrice : 0);
               const isSelected = (typeof value === 'object' && value?._id === item._id) || 
                                  (typeof value === 'string' && value === (item.itemName || item._id));
@@ -455,7 +466,7 @@ const ItemDropdown = ({ rowId, value, onChange, warehouse, onNewItem, isStoreUse
                     </div>
                     <div className="text-right shrink-0">
                       <div className="text-xs text-[#6b7280]">Stock on Hand</div>
-                      <div className={`text-sm font-semibold ${isOutOfStock ? "text-[#ef4444]" : "text-[#16a34a]"}`}>
+                      <div className={`text-sm font-semibold ${availableStock <= 0 ? "text-[#ef4444]" : "text-[#16a34a]"}`}>
                         {availableStock.toFixed(2)} pcs
                       </div>
                     </div>
@@ -1081,6 +1092,9 @@ const SalesInvoiceCreate = () => {
     rbl: ""
   });
   const [lineItems, setLineItems] = useState([blankLineItem()]);
+  // Edit mode: stock the saved invoice already took out, per item, and from
+  // which warehouse. While editing, that stock is still this invoice's to use.
+  const [originalStockUse, setOriginalStockUse] = useState(null);
   const [selectedItems, setSelectedItems] = useState(new Set());
   const [tdsEnabled, setTdsEnabled] = useState(true);
   const [tax, setTax] = useState("");
@@ -1881,7 +1895,7 @@ const SalesInvoiceCreate = () => {
         checkedItemKeys.add(itemKey);
       }
 
-      const availableStock = getStockForWarehouse(itemData, warehouse);
+      const availableStock = getStockForWarehouse(itemData, warehouse) + getOriginalQty(itemKey);
       const quantity = (parseFloat(item.quantity) || 0) + (itemKey ? getQtyInOtherRows(itemKey, item.id) : 0);
       if (quantity > availableStock) {
         stockValidationErrors.push({
@@ -2265,6 +2279,27 @@ Customer Service Available`;
                 id: lineItem.id || (lineItem._id ? String(lineItem._id) : blankLineItem().id),
               }))
             );
+
+            // Return/refund/cancel invoices put stock back rather than take it out
+            const restoresStock = ["return", "refund", "cancel"].includes(
+              (invoiceData.category || "").toLowerCase().trim()
+            );
+            const qtyByItem = {};
+            if (!restoresStock) {
+              for (const lineItem of invoiceData.lineItems) {
+                const itemKey = getItemKey(lineItem.itemData);
+                if (itemKey) qtyByItem[itemKey] = (qtyByItem[itemKey] || 0) + (parseFloat(lineItem.quantity) || 0);
+              }
+            }
+            // Same warehouse the backend took the stock from
+            setOriginalStockUse({
+              warehouse: invoiceData.warehouse || invoiceData.branch || "Warehouse",
+              qtyByItem,
+            });
+
+            // Each saved row carries a copy of the item's stock from when it was
+            // picked; swap in today's stock so the limits below are current
+            refreshLineItemStock();
           }
           
           // Set discount
@@ -2717,6 +2752,39 @@ Customer Service Available`;
     }
   };
 
+  // Replace the stock copies saved inside each row with current stock
+  const refreshLineItemStock = async () => {
+    try {
+      const response = await fetch(`${API_URL}/api/shoe-sales/items?page=1&limit=10000`);
+      if (!response.ok) return;
+      const data = await response.json();
+      const list = Array.isArray(data) ? data : (Array.isArray(data.items) ? data.items : []);
+      const stockByKey = new Map();
+      for (const listItem of list) {
+        const key = getItemKey(listItem);
+        if (key) stockByKey.set(key, listItem.warehouseStocks);
+      }
+      setLineItems((prev) =>
+        prev.map((line) => {
+          const fresh = stockByKey.get(getItemKey(line.itemData));
+          return fresh ? { ...line, itemData: { ...line.itemData, warehouseStocks: fresh } } : line;
+        })
+      );
+    } catch (error) {
+      console.error("Error refreshing line item stock:", error);
+    }
+  };
+
+  // Edit mode: how much of an item the saved invoice already took out of
+  // stock. Current stock is net of it, so it counts as available again, but
+  // only while the invoice still uses the warehouse that stock came from.
+  const getOriginalQty = (itemKey) => {
+    if (!originalStockUse || !itemKey) return 0;
+    const norm = (w) => mapLocNameToWarehouse(w || "").toLowerCase().trim();
+    if (norm(originalStockUse.warehouse) !== norm(warehouse || branch || "Warehouse")) return 0;
+    return originalStockUse.qtyByItem[itemKey] || 0;
+  };
+
   // How many of an item the invoice's rows hold, leaving out one row
   const getQtyInOtherRows = (itemKey, excludeRowId) => {
     if (!itemKey) return 0;
@@ -2736,10 +2804,11 @@ Customer Service Available`;
     const lineItem = lineItems.find(item => item.id === id);
     if (lineItem && lineItem.itemData) {
       const itemData = lineItem.itemData;
-      const availableStock = getStockForWarehouse(itemData, warehouse);
+      const itemKey = getItemKey(itemData);
+      const availableStock = getStockForWarehouse(itemData, warehouse) + getOriginalQty(itemKey);
 
       // The same item may sit in other rows too: they share one stock
-      const inOtherRows = getQtyInOtherRows(getItemKey(itemData), id);
+      const inOtherRows = getQtyInOtherRows(itemKey, id);
       const remainingStock = Math.max(0, availableStock - inOtherRows);
       const limitedQuantity = Math.min(quantity, remainingStock);
 
@@ -3539,6 +3608,8 @@ Customer Service Available`;
                                     onNewItem={storeAccess.isAdmin ? () => navigate("/shoe-sales/items/new") : undefined}
                                     isStoreUser={storeAccess.isStoreUser}
                                     getReservedQty={(itemKey) => getQtyInOtherRows(itemKey, item.id)}
+                                    getCreditQty={getOriginalQty}
+                                    rowQuantity={item.quantity}
                                   />
                                 </div>
                               </div>
