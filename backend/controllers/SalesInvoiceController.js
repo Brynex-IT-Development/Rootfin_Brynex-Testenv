@@ -1,6 +1,6 @@
 import SalesInvoice from "../model/SalesInvoice.js";
 import { nextGlobalSalesInvoice } from "../utils/nextSalesInvoice.js";
-import { updateStockOnInvoiceCreate, reverseStockOnInvoiceDelete } from "../utils/ultraEnhancedStockManagement.js";
+import { updateStockOnInvoiceCreate, reverseStockOnInvoiceDelete, getStockForInvoiceLine } from "../utils/ultraEnhancedStockManagement.js";
 import { validateStockBeforeInvoice, validateStockAfterInvoice } from "../utils/stockValidationSystem.js";
 import { computeInvoiceStockChanges } from "../utils/invoiceStockDiff.js";
 import Transaction from "../model/Transaction.js";
@@ -66,7 +66,40 @@ const allocatePaymentAmounts = (invoice) => {
   
   return { cash, bank, upi, rbl, paymentMethodForTransaction };
 };
- 
+
+const formatQty = (qty) => String(Math.round(qty * 100) / 100);
+
+// Check that the stock an invoice is about to take out is actually there.
+// Quantities are totalled per item, so the same item on several rows cannot
+// add up to more than is in stock. For an edit, only the extra quantity the
+// new version takes is checked. Returns a message per short item.
+const findStockShortages = async (oldInvoice, newInvoice) => {
+  const { toDeduct } = computeInvoiceStockChanges(oldInvoice, newInvoice);
+  const shortages = [];
+
+  for (const [warehouse, items] of Object.entries(toDeduct)) {
+    for (const lineItem of items) {
+      const { itemName, found, stockOnHand } = await getStockForInvoiceLine(lineItem, warehouse);
+      if (lineItem.quantity <= stockOnHand + 1e-9) continue;
+
+      const needed = `${formatQty(lineItem.quantity)}${oldInvoice ? " more" : ""} pcs`;
+      shortages.push(
+        found
+          ? `${itemName}: needs ${needed}, only ${formatQty(Math.max(0, stockOnHand))} available in ${warehouse}`
+          : `${itemName}: needs ${needed}, but has no stock in ${warehouse}`
+      );
+    }
+  }
+
+  return shortages;
+};
+
+const stockShortageResponse = (res, shortages) =>
+  res.status(400).json({
+    message: `Not enough stock:\n${shortages.join("\n")}`,
+    shortages,
+  });
+
 // Create a new sales invoice
 export const createSalesInvoice = async (req, res) => {
   try {
@@ -145,6 +178,13 @@ export const createSalesInvoice = async (req, res) => {
           requestedStore: invoiceData.branch
         });
       }
+    }
+
+    // Refuse to sell stock that isn't there (return/refund/cancel invoices put
+    // stock back, so they have nothing to check)
+    const shortages = await findStockShortages(null, invoiceData);
+    if (shortages.length > 0) {
+      return stockShortageResponse(res, shortages);
     }
 
     // Resolve final invoice number
@@ -603,6 +643,22 @@ export const updateSalesInvoice = async (req, res) => {
     // Keep the pre-edit version so stock can be adjusted by the difference
     const previousInvoice = await SalesInvoice.findById(id).lean();
 
+    if (!previousInvoice) {
+      return res
+        .status(404)
+        .json({ message: "Sales invoice not found" });
+    }
+
+    const isReturnUpdate = req.body.returnStatus === "partial" || req.body.returnStatus === "full";
+
+    // Refuse an edit that takes out more stock than is there
+    if (!isReturnUpdate && Array.isArray(req.body.lineItems)) {
+      const shortages = await findStockShortages(previousInvoice, { ...previousInvoice, ...req.body });
+      if (shortages.length > 0) {
+        return stockShortageResponse(res, shortages);
+      }
+    }
+
     const invoice = await SalesInvoice.findByIdAndUpdate(
       id,
       req.body,
@@ -614,8 +670,6 @@ export const updateSalesInvoice = async (req, res) => {
         .status(404)
         .json({ message: "Sales invoice not found" });
     }
-
-    const isReturnUpdate = req.body.returnStatus === "partial" || req.body.returnStatus === "full";
 
     // ✅ ADJUST STOCK FOR CHANGED LINE ITEMS
     // A return-triggered update only shrinks the original invoice; the return
