@@ -13,6 +13,7 @@ export const IMAGE_CONFIG = {
   MAX_SOURCE_PIXELS: 64_000_000,
   COMPRESSION_MAX_DIMENSION: 2560,
   COMPRESSION_TARGET_SIZE: 1024 * 1024, // aim for 1 MB per image
+  ATTACHMENT_MAX_SIZE: 1024 * 1024, // strict cap for income/expense attachments
   ACCEPTED_FORMATS: [
     'image/jpeg',
     'image/png',
@@ -26,7 +27,8 @@ export const IMAGE_CONFIG = {
 };
 
 const FORMAT_LABELS = 'JPG, PNG, GIF, WebP, AVIF, BMP, HEIC or HEIF';
-const RASTER_OUTPUT_TYPE = 'image/webp';
+const MIN_QUALITY = 0.62;
+const MAX_COMPRESSION_ATTEMPTS = 14;
 const MIME_ALIASES = {
   'image/jpg': 'image/jpeg',
   'image/pjpeg': 'image/jpeg',
@@ -142,6 +144,27 @@ const canvasToBlob = (canvas, type, quality) => new Promise((resolve, reject) =>
   );
 });
 
+const formatMb = (bytes) => `${Number((bytes / (1024 * 1024)).toFixed(1))} MB`;
+
+/**
+ * Safari (macOS and iOS) cannot encode WebP from a canvas and silently falls
+ * back to PNG, which ignores the quality setting and stays large. Use JPEG
+ * there instead so quality-based compression still works.
+ */
+let rasterOutput = null;
+const getRasterOutput = () => {
+  if (!rasterOutput) {
+    const probe = document.createElement('canvas');
+    probe.width = 1;
+    probe.height = 1;
+    const supportsWebp = probe.toDataURL('image/webp').startsWith('data:image/webp');
+    rasterOutput = supportsWebp
+      ? { type: 'image/webp', opaque: false }
+      : { type: 'image/jpeg', opaque: true };
+  }
+  return rasterOutput;
+};
+
 const replaceFileExtension = (name, extension) => {
   const baseName = (name || 'image').replace(/\.[^/.]+$/, '');
   return `${baseName}.${extension}`;
@@ -150,8 +173,14 @@ const replaceFileExtension = (name, extension) => {
 /**
  * Resize and compress an image. GIFs that already meet the hard limits are
  * preserved so animation is not lost.
+ *
+ * Pass `maxSize` (bytes) to make that a strict cap: the result is always at
+ * or below it, and oversized GIFs are flattened to a still image instead of
+ * being rejected.
  */
-export const compressImageFile = async (file, dimensions = null) => {
+export const compressImageFile = async (file, dimensions = null, { maxSize } = {}) => {
+  const targetSize = maxSize || IMAGE_CONFIG.COMPRESSION_TARGET_SIZE;
+  const hardLimit = maxSize || IMAGE_CONFIG.MAX_FILE_SIZE;
   const fileType = getFileType(file);
   const image = await loadImage(file);
   const sourceDimensions = dimensions || getImageDimensions(image);
@@ -163,7 +192,7 @@ export const compressImageFile = async (file, dimensions = null) => {
     sourceHeight <= IMAGE_CONFIG.MAX_DIMENSIONS.height;
   const needsCompression =
     !withinDimensions ||
-    file.size > IMAGE_CONFIG.COMPRESSION_TARGET_SIZE ||
+    file.size > targetSize ||
     !['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(fileType);
 
   if (!needsCompression) {
@@ -178,7 +207,7 @@ export const compressImageFile = async (file, dimensions = null) => {
     };
   }
 
-  if (isGif && withinDimensions && file.size <= IMAGE_CONFIG.MAX_FILE_SIZE) {
+  if (isGif && withinDimensions && file.size <= hardLimit) {
     return {
       file,
       compressed: false,
@@ -190,7 +219,7 @@ export const compressImageFile = async (file, dimensions = null) => {
     };
   }
 
-  if (isGif) {
+  if (isGif && !maxSize) {
     throw new Error('Animated GIF is too large. Please use a smaller GIF or convert it to JPG, PNG or WebP.');
   }
 
@@ -202,37 +231,47 @@ export const compressImageFile = async (file, dimensions = null) => {
   let outputHeight = Math.max(1, Math.round(sourceHeight * initialScale));
   let quality = 0.86;
   let outputBlob = null;
+  const output = getRasterOutput();
 
   const canvas = document.createElement('canvas');
-  const context = canvas.getContext('2d', { alpha: true });
+  const context = canvas.getContext('2d', { alpha: !output.opaque });
   if (!context) throw new Error('Image compression is not available in this browser.');
 
-  for (let attempt = 0; attempt < 10; attempt += 1) {
+  // Lower the quality first (keeps text on bills readable), then shrink the
+  // dimensions in proportion to how far over the target the image still is.
+  for (let attempt = 0; attempt < MAX_COMPRESSION_ATTEMPTS; attempt += 1) {
     canvas.width = outputWidth;
     canvas.height = outputHeight;
-    context.clearRect(0, 0, outputWidth, outputHeight);
-    context.drawImage(image, 0, 0, outputWidth, outputHeight);
-    outputBlob = await canvasToBlob(canvas, RASTER_OUTPUT_TYPE, quality);
-
-    if (outputBlob.size <= IMAGE_CONFIG.COMPRESSION_TARGET_SIZE) break;
-
-    if (quality > 0.58) {
-      quality = Math.max(0.58, quality - 0.08);
+    if (output.opaque) {
+      // JPEG has no transparency: paint white so transparent areas don't turn black
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, outputWidth, outputHeight);
     } else {
-      outputWidth = Math.max(1, Math.round(outputWidth * 0.82));
-      outputHeight = Math.max(1, Math.round(outputHeight * 0.82));
-      quality = 0.78;
+      context.clearRect(0, 0, outputWidth, outputHeight);
+    }
+    context.drawImage(image, 0, 0, outputWidth, outputHeight);
+    outputBlob = await canvasToBlob(canvas, output.type, quality);
+
+    if (outputBlob.size <= targetSize) break;
+
+    if (quality > MIN_QUALITY) {
+      quality = Math.max(MIN_QUALITY, quality - 0.08);
+    } else {
+      const scale = Math.min(0.9, Math.max(0.5, Math.sqrt(targetSize / outputBlob.size) * 0.95));
+      outputWidth = Math.max(1, Math.round(outputWidth * scale));
+      outputHeight = Math.max(1, Math.round(outputHeight * scale));
     }
   }
 
-  if (!outputBlob || outputBlob.size > IMAGE_CONFIG.MAX_FILE_SIZE) {
-    throw new Error('Image could not be compressed below the 5 MB upload limit.');
+  if (!outputBlob || outputBlob.size > hardLimit) {
+    throw new Error(`Image could not be compressed below the ${formatMb(hardLimit)} upload limit.`);
   }
 
+  const outputType = outputBlob.type || output.type;
   const compressedFile = new File(
     [outputBlob],
-    replaceFileExtension(file.name, 'webp'),
-    { type: outputBlob.type || RASTER_OUTPUT_TYPE, lastModified: file.lastModified },
+    replaceFileExtension(file.name, outputType === 'image/webp' ? 'webp' : outputType === 'image/png' ? 'png' : 'jpg'),
+    { type: outputType, lastModified: file.lastModified },
   );
 
   return {
@@ -254,8 +293,11 @@ export const fileToBase64 = (file) => new Promise((resolve, reject) => {
   reader.readAsDataURL(file);
 });
 
-/** Validate, compress and convert multiple files for preview/upload. */
-export const processImageFiles = async (files) => {
+/**
+ * Validate, compress and convert multiple files for preview/upload.
+ * `options.maxSize` (bytes) makes every returned image at or below that size.
+ */
+export const processImageFiles = async (files, options = {}) => {
   const results = [];
   const errors = [];
   const selectedFiles = Array.from(files || []);
@@ -281,7 +323,7 @@ export const processImageFiles = async (files) => {
       const processed = await compressImageFile(file, {
         width: dimensionValidation.width,
         height: dimensionValidation.height,
-      });
+      }, options);
       const base64 = await fileToBase64(processed.file);
 
       results.push({

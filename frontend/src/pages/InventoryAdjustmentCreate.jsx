@@ -189,8 +189,27 @@ const CompactDropdown = ({ value, onChange, options, placeholder = "Select...", 
   );
 };
 
+// One key per item, so the rows holding the same item can be followed together
+const getAdjustmentItemKey = ({ itemId, itemGroupId, itemName, itemSku } = {}) => {
+  if (itemId) return `id:${itemId}`;
+  if (itemGroupId && itemName) {
+    return `group:${itemGroupId}|${String(itemName).toLowerCase().trim()}|${String(itemSku || "").toLowerCase().trim()}`;
+  }
+  return null;
+};
+const getDropdownItemKey = (item) =>
+  getAdjustmentItemKey({
+    itemId: item.isFromGroup ? null : item._id,
+    itemGroupId: item.itemGroupId,
+    itemName: item.itemName,
+    itemSku: item.sku,
+  });
+
+const formatQty = (qty) => (Number(qty) || 0).toFixed(2);
+
 // ItemDropdown Component
-const ItemDropdown = ({ rowId, value, onChange, warehouse, onStockFetched, userWarehouse, isAdmin, selectedWarehouse }) => {
+// isInOtherRow(itemKey): whether another row of this adjustment already holds that item
+const ItemDropdown = ({ rowId, value, onChange, warehouse, onStockFetched, userWarehouse, isAdmin, selectedWarehouse, isInOtherRow }) => {
   const API_URL = baseUrl?.baseUrl?.replace(/\/$/, "") || "http://localhost:7000";
   const buttonRef = useRef(null);
   const dropdownRef = useRef(null);
@@ -564,6 +583,8 @@ const ItemDropdown = ({ rowId, value, onChange, warehouse, onStockFetched, userW
   });
 
   const handleSelectItem = (item) => {
+    // One row per item: its stock is adjusted in that row
+    if (isInOtherRow && isInOtherRow(getDropdownItemKey(item))) return;
     onChange(item);
     setIsOpen(false);
     setSearchTerm("");
@@ -659,23 +680,31 @@ const ItemDropdown = ({ rowId, value, onChange, warehouse, onStockFetched, userW
           ) : (
             filteredItems.map((item) => {
               const stockOnHand = getStockOnHand(item);
-              const isSelected = (typeof value === 'object' && value?._id === item._id) || 
+              const isSelected =(typeof value === 'object' && value?._id === item._id) ||
                                  (typeof value === 'string' && value === (item.itemName || item._id));
-              
+              // Already in another row of this adjustment: can't be picked again
+              const isAlreadyAdded = !isSelected && !!isInOtherRow && isInOtherRow(getDropdownItemKey(item));
+
               return (
                 <div
                   key={item._id}
                   onClick={() => handleSelectItem(item)}
-                  className={`px-4 py-3 cursor-pointer transition-colors border-b border-[#f1f5f9] ${
+                  title={isAlreadyAdded ? "This item is already in another row. Adjust it there." : undefined}
+                  className={`px-4 py-3 transition-colors border-b border-[#f1f5f9] ${
                     isSelected
-                      ? "bg-[#2563eb] text-white"
-                      : "text-[#1f2937] hover:bg-[#f8fafc]"
+                      ? "bg-[#2563eb] text-white cursor-pointer"
+                      : isAlreadyAdded
+                        ? "text-[#1f2937] opacity-50 cursor-not-allowed"
+                        : "text-[#1f2937] hover:bg-[#f8fafc] cursor-pointer"
                   }`}
                 >
                   <div className="flex items-start justify-between gap-4">
                     <div className="flex-1 min-w-0">
                       <div className={`font-medium text-sm ${isSelected ? "text-white" : "text-[#1f2937]"}`}>
                         {item.itemName || "Unnamed Item"}
+                        {isAlreadyAdded && (
+                          <span className="ml-2 text-xs font-normal text-[#ef4444]">(Already added in another row)</span>
+                        )}
                       </div>
                       <div className={`text-xs mt-1 ${isSelected ? "text-white/80" : "text-[#64748b]"}`}>
                         {item.isFromGroup && (item.groupName || item.itemGroupName) && `Group: ${item.groupName || item.itemGroupName} • `}
@@ -1110,6 +1139,11 @@ const InventoryAdjustmentCreate = () => {
 
   // Handle item selection
   const handleItemSelect = (rowId, item) => {
+    // One row per item: picking it again would let the same stock be adjusted twice
+    if (isItemInOtherRow(rowId)(getDropdownItemKey(item))) {
+      alert(`⚠️ ${item.itemName || "This item"} is already added in another row. Adjust its quantity there.`);
+      return;
+    }
     setTableRows(rows =>
       rows.map(row => {
         if (row.id === rowId) {
@@ -1255,17 +1289,29 @@ const InventoryAdjustmentCreate = () => {
     );
   };
   
+  // Whether a row other than `rowId` already holds an item
+  const isItemInOtherRow = (rowId) => (itemKey) =>
+    !!itemKey && tableRows.some((row) => row.id !== rowId && getAdjustmentItemKey(row) === itemKey);
+
   // Handle quantity adjusted change
   const handleQuantityAdjustedChange = (rowId, value) => {
+    // A row can't take out more than the item has
+    const row = tableRows.find((r) => r.id === rowId);
+    const start = Number(row?.currentQuantity) || 0;
+    const adjusted = parseFloat(value);
+    let nextValue = value;
+    if (!Number.isNaN(adjusted) && start + adjusted < 0) {
+      const left = Math.max(0, start);
+      nextValue = left > 0 ? String(-left) : "0";
+      alert(`⚠️ ${row?.itemName || "This item"}: Only ${formatQty(left)} pcs available`);
+    }
     setTableRows(rows =>
       rows.map(row => {
         if (row.id === rowId) {
-          const adjusted = parseFloat(value) || 0;
-          const newQty = Math.max(0, row.currentQuantity + adjusted);
           return {
             ...row,
-            quantityAdjusted: value,
-            newQuantity: newQty.toString(),
+            quantityAdjusted: nextValue,
+            newQuantity: (start + (parseFloat(nextValue) || 0)).toString(),
           };
         }
         return row;
@@ -1355,7 +1401,38 @@ const InventoryAdjustmentCreate = () => {
       alert("Please add at least one item");
       return;
     }
-    
+
+    // One row per item (an adjustment saved before this rule may still have repeats)
+    const seenItems = new Set();
+    const repeated = new Set();
+    for (const row of tableRows) {
+      const key = row.itemName ? getAdjustmentItemKey(row) : null;
+      if (!key) continue;
+      if (seenItems.has(key)) repeated.add(row.itemName);
+      seenItems.add(key);
+    }
+    if (repeated.size > 0) {
+      alert(
+        `These items are in more than one row:\n${[...repeated].join("\n")}\n\nKeep each item in one row and adjust its quantity there.`
+      );
+      return;
+    }
+
+    // No item may be taken below zero
+    if (adjustmentType === "quantity") {
+      const shortRows = tableRows.filter(
+        (row) => row.itemName && (Number(row.currentQuantity) || 0) + (parseFloat(row.quantityAdjusted) || 0) < -1e-9
+      );
+      if (shortRows.length > 0) {
+        alert(
+          `Not enough stock:\n${shortRows
+            .map((row) => `${row.itemName}: Trying to take out ${formatQty(-(parseFloat(row.quantityAdjusted) || 0))} pcs but only ${formatQty(Math.max(0, Number(row.currentQuantity) || 0))} pcs available`)
+            .join("\n")}`
+        );
+        return;
+      }
+    }
+
     setSaving(true);
     try {
       const items = tableRows
@@ -1642,10 +1719,11 @@ const InventoryAdjustmentCreate = () => {
                         userWarehouse={userWarehouse}
                         isAdmin={isAdmin}
                         selectedWarehouse={warehouse}
+                        isInOtherRow={isItemInOtherRow(row.id)}
                       />
                     </td>
                     <td className="px-4 py-4 text-[#64748b]">
-                      {row.currentQuantity.toFixed(2)}
+                      {formatQty(row.currentQuantity)}
                     </td>
                     {adjustmentType === "quantity" ? (
                       <>

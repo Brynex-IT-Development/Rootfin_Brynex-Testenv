@@ -238,7 +238,7 @@ const App = () => {
   return (
     <div className="">
       {currentuser && <Nav />} {/* Show Nav only if user is logged in */}
-      <div className="w-full min-w-0">
+      <div className="app-content w-full min-w-0">
         <FinancialHeadGuard>
           <Routes>
             {/* Login Route */}

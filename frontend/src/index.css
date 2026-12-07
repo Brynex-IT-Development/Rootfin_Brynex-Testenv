@@ -505,31 +505,73 @@ button.action-delete-btn:hover {
   box-shadow: 0 4px 12px rgba(0,0,0,0.08) !important;
 }
 
-/* High-specificity Global Sidebar responsive margin rules for Header and Page Containers */
-html body.sidebar-closed nav.bg-white,
-html body.sidebar-closed .ml-64,
-html body.sidebar-closed [class*="ml-64"],
-html body.sidebar-closed [class*="ml-[240px]"],
+/* ============================================================
+   SIDEBAR ICON RAIL (components/Nav.jsx)
+   The rail is --sidebar-rail-width wide. While it is shown (body.sidebar-open)
+   the app's content wrapper (.app-content in App.jsx) is padded by that width,
+   so every page, its header bar and any block above the page container clear it.
+   The page offsets made for the old 16rem sidebar (ml-64, lg:ml-64, ml-[240px],
+   ml-[290px]) are cancelled here so they don't add to that padding; ml-[290px]
+   pages keep the 34px they had beyond the old sidebar.
+   ============================================================ */
+:root {
+  /* 80px, not 5rem: the app sets the root font size to 14px, so 5rem would be 70px */
+  --sidebar-rail-width: 80px;
+}
+
+.app-content {
+  transition: padding-left 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+html body.sidebar-open .app-content {
+  padding-left: var(--sidebar-rail-width);
+}
+
+html body nav.bg-white,
+html body .ml-64,
+html body [class*="ml-64"],
+html body [class*="ml-[240px]"],
 html body.sidebar-closed [class*="ml-[290px]"] {
   margin-left: 0 !important;
-  transition: margin-left 0.3s cubic-bezier(0.4, 0, 0.2, 1) !important;
-}
-
-html body.sidebar-open nav.bg-white,
-html body.sidebar-open div[class*="ml-64"],
-html body.sidebar-open .ml-64 {
-  margin-left: 16rem !important;
-  transition: margin-left 0.3s cubic-bezier(0.4, 0, 0.2, 1) !important;
-}
-
-html body.sidebar-open [class*="ml-[240px]"] {
-  margin-left: 240px !important;
-  transition: margin-left 0.3s cubic-bezier(0.4, 0, 0.2, 1) !important;
 }
 
 html body.sidebar-open [class*="ml-[290px]"] {
-  margin-left: 290px !important;
-  transition: margin-left 0.3s cubic-bezier(0.4, 0, 0.2, 1) !important;
+  margin-left: 34px !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-content {
+    transition: none;
+  }
+}
+
+@media print {
+  html body .app-content {
+    padding-left: 0 !important;
+  }
+}
+
+/* Sub-menu rows cascading in, and the rail's labels */
+@keyframes rail-row-in {
+  from {
+    opacity: 0;
+    translate: -6px 0;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes rail-tooltip-in {
+  from {
+    opacity: 0;
+    translate: -4px 0;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
 }
 
 

@@ -267,13 +267,10 @@ export default function IncomeExpenseReport() {
   const [holdedSecurityRefundRows, setHoldedSecurityRefundRows] = useState([]);
   const [cashToBankRows, setCashToBankRows] = useState([]);
   const [bankToCashRows, setBankToCashRows] = useState([]);
-  // Opening balance per fetched store: { locCode, cash, rbl }, read the same
-  // way as Day Book / Financial Summary (closing of the day before From Date)
+  // Opening balance per fetched store for the day before From Date:
+  // { locCode, cash, rbl, bank, upi, found }, all read the way Day Book does
   const [openingBalances, setOpeningBalances] = useState([]);
   const [openingDate, setOpeningDate] = useState("");
-  // That day's transactions, sorted into the report's sections, for the
-  // opening Card / UPI / Bank + UPI (null until fetched or if it failed)
-  const [openingDayRows, setOpeningDayRows] = useState(null);
 
   const [loading, setLoading] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
@@ -358,7 +355,6 @@ export default function IncomeExpenseReport() {
     setCashToBankRows([]);
     setBankToCashRows([]);
     setOpeningBalances([]);
-    setOpeningDayRows(null);
     setExpanded({});
     try {
       const API = baseUrl?.baseUrl?.replace(/\/$/, "") || "http://localhost:7000";
@@ -383,27 +379,90 @@ export default function IncomeExpenseReport() {
       // Store code given to rows that come back without one
       const locCode = locCodesToFetch.length === 1 ? locCodesToFetch[0] : "";
 
-      // Opening balance, Cash / Razorpay: the saved closing of the day before
-      // From Date, per store (cash, falling back to Closecash, plus RBL),
-      // exactly as Day Book and Financial Summary read it. No closing saved = 0.
-      // (Card / UPI / Bank + UPI come from that day's transactions, see loadRows
-      // below.) Runs alongside the other requests.
+      const fetchJson = (url) =>
+        fetch(url).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+
+      // Card / UPI that came in at one store on one day: that day's Bank and
+      // UPI totals in Day Book (Datewisedaybook), worked out the same way.
+      // Every booking, rent-out, return and cancel (with edits made in Day Book
+      // applied) plus the store's own entries (not admin ones), returns and
+      // refunds counted as money going out.
+      const dayBookBankUpi = async (lc, day) => {
+        const isStore = !DEPT_LOC_CODES.includes(lc);
+        const tws = (list) => isStore
+          ? safeFetch(`${TWS_BASE}/${list}?LocCode=${lc}&DateFrom=${day}&DateTo=${day}`)
+          : Promise.resolve({});
+        const [booking, rentout, returned, deleted, mongo, edited] = await Promise.all([
+          tws("GetBookingList"),
+          tws("GetRentoutList"),
+          tws("GetReturnList"),
+          tws("GetDeleteList"),
+          fetchJson(`${API}/user/Getpayment?LocCode=${lc}&DateFrom=${day}&DateTo=${day}`),
+          fetchJson(`${API}/api/tws/getEditedTransactions?fromDate=${day}&toDate=${day}&locCode=${lc}`),
+        ]);
+        const list = (json) => json?.dataSet?.data || [];
+        // A return or cancel paid back through Razorpay has no bank / UPI part
+        const refund = (item, bankField, upiField) => {
+          const viaRbl = Number(item.rblRazorPay || 0) !== 0;
+          return {
+            bank: viaRbl ? 0 : -Math.abs(Number(item[bankField] || 0)),
+            upi: viaRbl ? 0 : -Math.abs(Number(item[upiField] || 0)),
+          };
+        };
+        const twsRows = [
+          ...list(booking).map((i) => ({ invoiceNo: i.invoiceNo, type: "booking", bank: Number(i.bookingBankAmount || 0), upi: Number(i.bookingUPIAmount || 0) })),
+          ...list(rentout).map((i) => ({ invoiceNo: i.invoiceNo, type: "rentout", bank: Number(i.rentoutBankAmount || 0), upi: Number(i.rentoutUPIAmount || 0) })),
+          ...list(returned).map((i) => ({ invoiceNo: i.invoiceNo, type: "return", ...refund(i, "returnBankAmount", "returnUPIAmount") })),
+          ...list(deleted).map((i) => ({ invoiceNo: i.invoiceNo, type: "cancel", ...refund(i, "deleteBankAmount", "deleteUPIAmount") })),
+        ];
+        // Edited amounts replace the TWS ones (matched on invoice + type)
+        const edits = new Map();
+        (edited?.data || []).forEach((row) => {
+          const key = `${String(row.invoiceNo || row.invoice).trim()}-${(row.type || row.Category || "").toLowerCase()}`;
+          edits.set(key, { _id: row._id, bank: Number(row.bank || 0), upi: Number(row.upi || 0) });
+        });
+        const finalTws = twsRows.map((t) => edits.get(`${String(t.invoiceNo).trim()}-${t.type}`) || t);
+        const mongoTxns = Array.isArray(mongo) ? mongo : (mongo?.data || []);
+        const mongoRows = mongoTxns.filter((tx) => !tx.isAdminLevel).map((tx) => {
+          const inv = (tx.invoiceNo || "").toUpperCase();
+          const isReturn = (tx.type || "").toLowerCase() === "return"
+            || (tx.subCategory || "").toLowerCase().includes("return")
+            || (tx.category || "").toLowerCase().includes("return")
+            || inv.startsWith("RTN-") || inv.startsWith("RET-");
+          const bank = Number(tx.bank || 0);
+          const upi = Number(tx.upi || 0);
+          return { _id: tx._id, bank: isReturn ? -Math.abs(bank) : bank, upi: isReturn ? -Math.abs(upi) : upi };
+        });
+        // Same entry twice (same _id) counts once, as in Day Book
+        const rows = Array.from(
+          new Map([...finalTws, ...mongoRows].map((r, i) => [r._id ? String(r._id) : `row-${i}`, r])).values()
+        );
+        const add = (v) => (isNaN(+v) ? 0 : +v);
+        return rows.reduce((s, r) => ({ bank: s.bank + add(r.bank), upi: s.upi + add(r.upi) }), { bank: 0, upi: 0 });
+      };
+
+      // Opening balance per store for the day before From Date, as Day Book
+      // reads it: Cash / Razorpay = that day's saved closing (cash, falling back
+      // to Closecash, plus RBL; none saved = 0); Card / UPI = the bank and UPI
+      // that came in that day (above). Runs alongside the other requests.
       const openingDay = openingDateFor(fromDate);
       const openingPromise = Promise.all(
         locCodesToFetch.map(async (lc) => {
-          try {
-            const res = await fetch(`${API}/user/getsaveCashBank?locCode=${lc}&date=${openingDay}`);
-            if (!res.ok) return { locCode: lc, cash: 0, rbl: 0, found: false };
-            const json = await res.json();
-            return {
-              locCode: lc,
-              cash: Number(json?.data?.cash ?? json?.data?.Closecash ?? 0) || 0,
-              rbl: Number(json?.data?.rbl ?? 0) || 0,
-              found: !!json?.data,
-            };
-          } catch {
-            return { locCode: lc, cash: 0, rbl: 0, found: false };
-          }
+          const [saved, { bank, upi }] = await Promise.all([
+            fetchJson(`${API}/user/getsaveCashBank?locCode=${lc}&date=${openingDay}`),
+            dayBookBankUpi(lc, openingDay).catch((err) => {
+              console.warn(`Opening Card / UPI: could not load ${lc} for ${openingDay}:`, err);
+              return { bank: 0, upi: 0 };
+            }),
+          ]);
+          return {
+            locCode: lc,
+            cash: Number(saved?.data?.cash ?? saved?.data?.Closecash ?? 0) || 0,
+            rbl: Number(saved?.data?.rbl ?? 0) || 0,
+            bank,
+            upi,
+            found: !!saved?.data,
+          };
         })
       );
 
@@ -655,15 +714,7 @@ export default function IncomeExpenseReport() {
         };
       };
 
-      // The selected range, and the day before From Date for the opening
-      // Bank + UPI (a failure there only leaves that opening at 0).
-      const [main, dayBefore] = await Promise.all([
-        loadRows(fromDate, toDate),
-        loadRows(openingDay, openingDay).catch((err) => {
-          console.warn("Opening Bank + UPI: could not load the day before:", err);
-          return null;
-        }),
-      ]);
+      const main = await loadRows(fromDate, toDate);
 
       setIncomeRows(main.income);
       setReturnableIncomeRows(main.returnable);
@@ -671,7 +722,6 @@ export default function IncomeExpenseReport() {
       setHoldedSecurityRefundRows(main.holded);
       setCashToBankRows(main.cashToBank);
       setBankToCashRows(main.bankToCash);
-      setOpeningDayRows(dayBefore);
       setOpeningBalances(await openingPromise);
       setOpeningDate(openingDay);
     } catch (e) {
@@ -830,35 +880,17 @@ export default function IncomeExpenseReport() {
   // "Bank + UPI" column: the Card (bank) and UPI amounts added together
   const bankUpi = (o) => (Number(o?.bank) || 0) + (Number(o?.upi) || 0);
 
-  // Card / UPI part of the opening: the net Bank and UPI of the day before From
-  // Date, worked out exactly like the Net Difference row (every section, same
-  // grouping and category filter). So with From Date 4 Dec it equals the Card /
-  // UPI of the Net Difference row when the report is run for 3 Dec.
-  // `code` limits it to one store.
-  const dayBeforeBankUpi = (code) => {
-    if (!openingDayRows) return { bank: 0, upi: 0 };
-    return Object.values(openingDayRows).reduce((acc, rows) => {
-      const list = code === undefined ? rows : rows.filter((t) => String(t.locCode) === String(code));
-      const s = sumGroup(buildGrouped(list));
-      return { bank: acc.bank + s.bank, upi: acc.upi + s.upi };
-    }, { bank: 0, upi: 0 });
-  };
-
   // Per-store lines when the Opening Balance row is expanded: every fetched
   // store, ones with a balance first (then in list order)
   const hasOpening = (o) => o.cash !== 0 || o.rbl !== 0 || o.bank !== 0 || o.upi !== 0;
-  const openingByStore = openingBalances
-    .map((o) => ({ ...o, ...dayBeforeBankUpi(o.locCode) }))
+  const openingByStore = [...openingBalances]
     .sort((a, b) => Number(hasOpening(b)) - Number(hasOpening(a)));
 
   // Opening balance of the fetched stores (one store: its own; several / all: the sum)
-  const openingDayAll = dayBeforeBankUpi();
-  const openingTotals = {
-    cash: openingBalances.reduce((s, o) => s + o.cash, 0),
-    rbl: openingBalances.reduce((s, o) => s + o.rbl, 0),
-    bank: openingDayAll.bank,
-    upi: openingDayAll.upi,
-  };
+  const openingTotals = openingBalances.reduce(
+    (s, o) => ({ cash: s.cash + o.cash, rbl: s.rbl + o.rbl, bank: s.bank + o.bank, upi: s.upi + o.upi }),
+    { cash: 0, rbl: 0, bank: 0, upi: 0 }
+  );
   const openingTotal = openingTotals.cash + openingTotals.rbl + openingTotals.bank + openingTotals.upi;
   const openingDateLabel = openingDate
     ? new Date(`${openingDate}T00:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
@@ -1642,7 +1674,6 @@ export default function IncomeExpenseReport() {
                   setCashToBankRows([]);
                   setBankToCashRows([]);
                   setOpeningBalances([]);
-                  setOpeningDayRows(null);
                   setExpanded({});
                   setHasSearched(false);
                 }}
@@ -1912,7 +1943,8 @@ export default function IncomeExpenseReport() {
 
                   {/* Opening Balance for the day before From Date (shown, not added to the totals below):
                       Cash / Razorpay = that day's saved closing (as Day Book / Financial Summary);
-                      Card / UPI / Bank + UPI = that day's net Bank and UPI (as the Net Difference row) */}
+                      Card / UPI = the bank and UPI that came in that day (Day Book's Bank / UPI totals);
+                      Bank + UPI = Card + UPI */}
                   {(() => {
                     // Collapsed: the total. Expanded: one line per store under it.
                     const canExpand = openingByStore.length > 0;
@@ -1923,7 +1955,7 @@ export default function IncomeExpenseReport() {
                         <tr
                           className={`bg-[#eef4ff] text-gray-900 border-t border-[#dbe7ff] ${canExpand ? "cursor-pointer hover:bg-[#e3edff]" : ""}`}
                           onClick={canExpand ? () => toggleExpand("OPENING") : undefined}
-                          title={`${isOpen ? "Click to hide" : "Click to see"} each store's opening balance. Cash / Razorpay: the saved closing of ${openingDateLabel || "the day before From Date"} (as Day Book / Financial Summary). Card / UPI / Bank + UPI: the net bank and UPI of that day (its Net Difference row). Not included in the totals.`}
+                          title={`${isOpen ? "Click to hide" : "Click to see"} each store's opening balance. Cash / Razorpay: the saved closing of ${openingDateLabel || "the day before From Date"} (as Day Book / Financial Summary). Card / UPI: the bank and UPI that came in that day (Day Book's Bank / UPI totals). Bank + UPI: Card + UPI. Not included in the totals.`}
                         >
                           <td className="px-4 py-3 text-center w-12">
                             {canExpand && (isOpen

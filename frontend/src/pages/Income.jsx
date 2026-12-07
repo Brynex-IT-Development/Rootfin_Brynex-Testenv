@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import SingleImageUpload from "../components/SingleImageUpload";
+import { IMAGE_CONFIG } from "../utils/imageUpload";
 import baseUrl from "../api/api";
 import { BsBank2 } from "react-icons/bs";
 import { MdCurrencyRupee } from "react-icons/md";
@@ -290,7 +291,7 @@ const Income = () => {
               </div>
               <div>
                 <label className="block text-[11px] font-semibold uppercase text-gray-500 mb-2">Attachment (Optional)</label>
-                <SingleImageUpload onImageSelect={setAttachmentFile} existingImage={attachmentFile} />
+                <SingleImageUpload onImageSelect={setAttachmentFile} existingImage={attachmentFile} maxSize={IMAGE_CONFIG.ATTACHMENT_MAX_SIZE} />
               </div>
             </div>
 

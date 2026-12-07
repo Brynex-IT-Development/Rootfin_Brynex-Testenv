@@ -16,7 +16,10 @@ import {
   Lock,
   Plus,
   User,
-  CalendarDays
+  CalendarDays,
+  ArrowLeftRight,
+  Zap,
+  Landmark
 } from "lucide-react";
 import { BsBank2 } from "react-icons/bs";
 import { MdCurrencyRupee } from "react-icons/md";
@@ -308,15 +311,40 @@ const vendorLocations = [
   { locName: "Office", locCode: "102" },
 ];
 
+// Bank names written in capitals (HDFC, not Hdfc)
+const ACRONYM_BANKS = new Set(["hdfc", "idfc", "icici", "sbi", "idbi", "rbl", "pnb", "uco", "bob", "hsbc", "dbs", "csb", "dcb"]);
+
+// What the dropdown shows for a bank account: the bank's name and the account's
+// last digits, without the account's tag (SG, ED, DS, Statutory...):
+// "Hdfc SG **0420" -> "HDFC **0420". An account with no number keeps its name.
+// The full name is still what's saved with the expense.
+const bankAccountLabel = (name) => {
+  const text = String(name || "").trim();
+  const [first = "", ...rest] = text.split(/\s+/);
+  const bank = ACRONYM_BANKS.has(first.toLowerCase()) ? first.toUpperCase() : first;
+  const digits = text.match(/\*+\s*\d+/)?.[0].replace(/\s+/g, "");
+  return digits ? `${bank} ${digits}` : [bank, ...rest].join(" ");
+};
+const toBankOption = (name) => ({ value: name, label: bankAccountLabel(name) });
+
 const BANK_ACCOUNTS = [
-  { value: "Hdfc SG **0420",       label: "Hdfc SG **0420" },
-  { value: "Hdfc ZR **9637",       label: "Hdfc ZR **9637" },
-  { value: "Hdfc Statutory **9726",label: "Hdfc Statutory **9726" },
-  { value: "Federal ED **8633",    label: "Federal ED **8633" },
-  { value: "Federal MG **9433",    label: "Federal MG **9433" },
-  { value: "Federal DS **8575",    label: "Federal DS **8575" },
-  { value: "Federal Rootments",    label: "Federal Rootments" },
-  { value: "IDFC First Bank",      label: "IDFC First Bank"},
+  "Hdfc SG **0420",
+  "Hdfc ZR **9637",
+  "Hdfc Statutory **9726",
+  "Federal ED **8633",
+  "Federal MG **9433",
+  "Federal DS **8575",
+  "Federal Rootments",
+  "IDFC First Bank",
+].map(toBankOption);
+
+// NEFT / IMPS / RTGS: how a Bank payment was sent. Offered once a bank account
+// is picked; the expense is still saved as a Bank payment (amount in the bank
+// column, so every report counts it as bank) with the type in `transferMode`.
+const BANK_TRANSFER_MODES = [
+  { id: "NEFT", Icon: ArrowLeftRight },
+  { id: "IMPS", Icon: Zap },
+  { id: "RTGS", Icon: Landmark },
 ];
 
 const DirectIndirectExpenses = ({ initialType = "direct" }) => {
@@ -405,7 +433,7 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
 
   // Ledger Date (Building Rent / Vendor only): the date this payment counts on
   // in the Rent / Vendor Ledger, e.g. October's rent paid in November. The
-  // expense itself is still saved on today's date.
+  // expense itself is saved on its Date (expenseDate).
   // "IT related expenses" (Indirect): its sub categories are the subscriptions in
   // Ledgers → Subscription Ledgers. Same match as the backend Subscription Ledger.
   const isSubscription =
@@ -416,6 +444,17 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
   const attachmentRequired = !isBuildingRent && !isInvestorEntry;
   const branchOptions = isVendor ? vendorLocations : fallbackLocations;
   const [ledgerDate, setLedgerDate] = useState(localToday);
+  // Date the expense is saved on (Day Book, reports, closing). Today by default;
+  // can be set back to an earlier day, not ahead.
+  const [expenseDate, setExpenseDate] = useState(localToday);
+  const handleExpenseDateChange = (value) => {
+    // A Ledger Date nobody changed follows the expense date
+    if (ledgerDate === expenseDate) setLedgerDate(value);
+    setExpenseDate(value);
+  };
+  const expenseDateLabel = expenseDate
+    ? new Date(`${expenseDate}T00:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
+    : "";
 
   // Fetch custom categories on mount
   const fetchCustomCategories = async () => {
@@ -463,7 +502,7 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
         const json = await res.json();
         const list = json.data || [];
         if (list.length > 0) {
-          setBankAccountList(list.map((b) => ({ value: b.name, label: b.name })));
+          setBankAccountList(list.map((b) => toBankOption(b.name)));
         }
       }
     } catch (err) {
@@ -635,6 +674,9 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
   const [bankAmount, setBankAmount] = useState("");
   const [upiAmount, setUpiAmount] = useState("");
   const [bankAccount, setBankAccount] = useState("");
+  // NEFT / IMPS / RTGS ("" = not picked): shown once a bank account is chosen for a Bank payment
+  const [transferMode, setTransferMode] = useState("");
+  const showTransferModes = paymentMethod === "bank" && !splitPayment && !!bankAccount;
   
   // Image Upload States
   const fileInputRef = useRef(null);
@@ -824,35 +866,32 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
     setUploadNotice("");
 
     try {
-      const remainingSlots = IMAGE_CONFIG.MAX_FILES - images.length;
-      if (remainingSlots <= 0) {
-        setUploadErrors([`You can only upload up to ${IMAGE_CONFIG.MAX_FILES} images.`]);
-        setUploading(false);
-        return;
+      // Only one attachment is saved per expense: a new pick replaces the current one
+      const { images: processedImages, errors: validationErrors } = await processImageFiles(files.slice(0, 1), {
+        maxSize: IMAGE_CONFIG.ATTACHMENT_MAX_SIZE,
+      });
+
+      const errors = [...validationErrors];
+      if (files.length > 1) {
+        errors.unshift("Only one image can be attached, so the first one was used.");
+      }
+      if (errors.length > 0) {
+        setUploadErrors(errors);
       }
 
-      const filesToProcess = files.slice(0, remainingSlots);
-      const { images: processedImages, errors: validationErrors } = await processImageFiles(filesToProcess);
+      const [image] = processedImages;
+      if (image) {
+        setImages([image]);
 
-      if (validationErrors.length > 0) {
-        setUploadErrors(validationErrors);
-      }
-
-      if (processedImages.length > 0) {
-        setImages((prev) => [...prev, ...processedImages]);
-
-        const compressedImages = processedImages.filter((image) => image.compressed);
-        if (compressedImages.length > 0) {
-          const originalBytes = compressedImages.reduce((sum, image) => sum + image.originalSize, 0);
-          const compressedBytes = compressedImages.reduce((sum, image) => sum + image.size, 0);
+        if (image.compressed) {
           const formatMb = (bytes) => `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
           setUploadNotice(
-            `${compressedImages.length} image${compressedImages.length === 1 ? " was" : "s were"} compressed from ${formatMb(originalBytes)} to ${formatMb(compressedBytes)}.`,
+            `Image was compressed from ${formatMb(image.originalSize)} to ${formatMb(image.size)}.`,
           );
         }
       }
     } catch (error) {
-      setUploadErrors(["Error processing images. Please try again."]);
+      setUploadErrors(["Error processing the image. Please try again."]);
       console.error("Image upload error:", error);
     } finally {
       setUploading(false);
@@ -891,6 +930,16 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
 
     if (isInvestorEntry && !selectedInvestor) {
       setStatusMessage({ type: "error", text: "Please select an Investor." });
+      return;
+    }
+
+    if (!expenseDate) {
+      setStatusMessage({ type: "error", text: "Please select the Date." });
+      return;
+    }
+
+    if (expenseDate > localToday()) {
+      setStatusMessage({ type: "error", text: "The Date can't be in the future." });
       return;
     }
 
@@ -955,8 +1004,9 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
       bank: splitPayment ? `-${bankAmount || "0"}` : paymentMethod === "bank" ? `-${amount}` : "0",
       upi:  splitPayment ? `-${upiAmount  || "0"}` : paymentMethod === "upi"  ? `-${amount}` : "0",
       paymentMethod: splitPayment ? "split" : paymentMethod,
-      bankAccount: (paymentMethod === "bank" || splitPayment) ? bankAccount : "",
-      date: new Date().toISOString().split("T")[0],
+      transferMode: showTransferModes ? transferMode : "",
+      bankAccount: (paymentMethod === "bank" || paymentMethod === "upi" || splitPayment) ? bankAccount : "",
+      date: expenseDate,
       attachment: images[0]?.base64 || null,
     };
 
@@ -989,10 +1039,12 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
     setTenantId("");
     setInvestorId("");
     setLedgerDate(localToday());
+    setExpenseDate(localToday());
     if (canSelectStore) setBranch("");
     setAmount("");
     setRemarks("");
     setPaymentMethod("bank");
+    setTransferMode("");
     setSplitPayment(false);
     setCashAmount("");
     setBankAmount("");
@@ -1149,8 +1201,8 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
                   ) : (
                     <p className="mt-1.5 text-[11px] text-gray-400">
                       {isInvestorWithdrawal
-                        ? "This will show as a withdrawal in the investor's Share Capital, on today's date."
-                        : "This will show as a payment in the investor's Share Distribution, on today's date."}
+                        ? `This will show as a withdrawal in the investor's Share Capital, on ${expenseDateLabel || "the Date below"}.`
+                        : `This will show as a payment in the investor's Share Distribution, on ${expenseDateLabel || "the Date below"}.`}
                     </p>
                   )}
                 </>
@@ -1299,6 +1351,32 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
               </div>
             </div>
 
+            {/* Date the expense is saved on */}
+            <div>
+              <label
+                htmlFor="expense-date"
+                className="block text-xs font-semibold text-gray-700 tracking-wide mb-2 uppercase"
+              >
+                Date <span className="text-red-500 font-bold">*</span>
+              </label>
+              <div className="relative w-full h-12 flex items-center rounded-xl border border-gray-200 bg-white px-3.5 transition-all duration-200 focus-within:border-[#9B48D7] focus-within:ring-4 focus-within:ring-purple-500/10 hover:border-gray-300">
+                <CalendarDays size={16} className="text-gray-400 shrink-0 select-none mr-2" />
+                <input
+                  id="expense-date"
+                  type="date"
+                  value={expenseDate}
+                  max={localToday()}
+                  onChange={(e) => handleExpenseDateChange(e.target.value)}
+                  className="w-full h-full bg-transparent text-sm font-semibold text-gray-900 focus:outline-none cursor-pointer"
+                />
+              </div>
+              <p className="mt-1.5 text-[11px] text-gray-400">
+                {expenseDate && expenseDate < localToday()
+                  ? "Saved on this earlier date. It shows on this day in the Day Book and reports."
+                  : "The day this expense is saved on. Today by default."}
+              </p>
+            </div>
+
             {/* Ledger Date (Building Rent / Vendor only) */}
             {needsLedgerDate && (
               <div>
@@ -1356,7 +1434,7 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
                       name="paymentMethod"
                       value={id}
                       checked={active}
-                      onChange={() => { setPaymentMethod(id); setSplitPayment(false); }}
+                      onChange={() => { setPaymentMethod(id); setSplitPayment(false); setTransferMode(""); }}
                       className="w-4 h-4 accent-[#9B48D7]"
                     />
                     <span className="flex items-center gap-1.5 text-sm">
@@ -1376,15 +1454,15 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
                 <input 
                   type="checkbox" 
                   checked={splitPayment} 
-                  onChange={() => setSplitPayment(!splitPayment)}
+                  onChange={() => { setSplitPayment(!splitPayment); setTransferMode(""); }}
                   className="w-4 h-4 accent-[#9B48D7]" 
                 />
                 <span className="text-sm">Split Payment (Cash + Bank + UPI)</span>
               </label>
             </div>
 
-            {/* Bank Account Dropdown - shown when Bank is selected or in Split Payment */}
-            {(paymentMethod === "bank" || splitPayment) && (
+            {/* Bank Account Dropdown - shown when Bank or UPI is selected, or in Split Payment */}
+            {(paymentMethod === "bank" || paymentMethod === "upi" || splitPayment) && (
               <div className="mt-4 max-w-sm">
                 <label className="block text-xs font-semibold text-gray-700 tracking-wide mb-2 uppercase">
                   Bank Account <span className="text-red-500 font-bold">*</span>
@@ -1393,7 +1471,7 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
                   <div className="flex-1 min-w-0">
                     <SearchableSelect
                       value={bankAccount}
-                      onChange={(val) => setBankAccount(val)}
+                      onChange={(val) => { setBankAccount(val); if (!val) setTransferMode(""); }}
                       options={bankAccountList}
                       placeholder="Select Bank Account"
                       searchPlaceholder="Search bank account..."
@@ -1422,6 +1500,43 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
               </div>
             )}
 
+            {/* NEFT / IMPS / RTGS - shown once a bank account is picked for a Bank payment */}
+            {showTransferModes && (
+              <div className="mt-4">
+                <label className="block text-xs font-semibold text-gray-700 tracking-wide mb-2 uppercase">
+                  Transfer Type{" "}
+                  <span className="text-gray-400 font-normal normal-case">(Optional)</span>
+                </label>
+                <div className="flex flex-wrap items-center gap-3">
+                  {BANK_TRANSFER_MODES.map(({ id, Icon }) => {
+                    const active = transferMode === id;
+                    return (
+                      <label
+                        key={id}
+                        className={`flex items-center gap-2.5 px-4 py-2.5 rounded-xl border ${
+                          active
+                            ? 'border-[#9B48D7] bg-[#faf5ff] text-[#9B48D7] font-semibold ring-2 ring-purple-500/20 shadow-xs'
+                            : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300 font-medium'
+                        } cursor-pointer select-none transition-all`}
+                      >
+                        <input
+                          type="checkbox"
+                          name="transferMode"
+                          value={id}
+                          checked={active}
+                          onChange={() => setTransferMode(active ? "" : id)}
+                          className="w-4 h-4 accent-[#9B48D7]"
+                        />
+                        <span className="flex items-center gap-1.5 text-sm">
+                          <Icon size={16} /> {id}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {splitPayment && (
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4 bg-purple-50/20 p-4 rounded-xl border border-purple-100">
                 {[
@@ -1432,7 +1547,7 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
                   <div key={lbl}>
                     <label className="block text-xs font-semibold text-gray-600 mb-1.5 uppercase">{lbl} Amount</label>
                     <div className="relative flex items-center rounded-xl border border-gray-200 bg-white px-3 h-11 focus-within:border-[#9B48D7] focus-within:ring-2 focus-within:ring-purple-500/10">
-                      <span className="text-gray-400 text-sm mr-1.5">Γé╣</span>
+                      <span className="text-gray-400 text-sm mr-1.5">₹</span>
                       <input 
                         type="number" 
                         step="any"
@@ -1478,10 +1593,10 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
                   <UploadCloud size={22} />
                 </div>
                 <p className="text-sm font-semibold text-gray-800">
-                  Drag image(s) here or browse images
+                  Drag an image here or browse
                 </p>
                 <p className="mt-1 text-xs text-gray-400 max-w-xs leading-relaxed">
-                  Up to 15 images. Large images up to 30MB are compressed automatically.
+                  One image. It is compressed automatically to under 1MB.
                 </p>
 
                 <button
@@ -1490,13 +1605,12 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
                   disabled={uploading}
                   className="mt-4 rounded-xl bg-[#1E232A] hover:bg-black text-white px-6 py-2.5 text-xs font-semibold shadow-xs transition-colors cursor-pointer disabled:opacity-50"
                 >
-                  {uploading ? "Compressing..." : "Upload Images"}
+                  {uploading ? "Compressing..." : images.length > 0 ? "Replace Image" : "Upload Image"}
                 </button>
 
                 <input
                   ref={fileInputRef}
                   type="file"
-                  multiple
                   accept="image/*,.heic,.heif"
                   onChange={handleFileInput}
                   style={{ display: "none" }}
@@ -1524,7 +1638,7 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
               {images.length > 0 && (
                 <div className="mt-4 space-y-2">
                   <div className="text-xs font-semibold text-gray-500">
-                    Uploaded Images ({images.length}/{IMAGE_CONFIG.MAX_FILES})
+                    Uploaded Image
                   </div>
                   <div className="grid grid-cols-4 sm:grid-cols-5 gap-3">
                     {images.map((img, idx) => (
