@@ -4,6 +4,8 @@ import SalesInvoice from "../model/SalesInvoice.js";
 import TransferOrder from "../model/TransferOrder.js";
 import PurchaseReceive from "../model/PurchaseReceive.js";
 import MongoInventoryAdjustment from "../model/InventoryAdjustment.js";
+import Bill from "../model/Bill.js";
+import VendorCredit from "../model/VendorCredit.js";
 
 // Helper function to get inventory adjustments from MongoDB
 const getInventoryAdjustments = async (whereConditions) => {
@@ -39,23 +41,6 @@ const getInventoryAdjustments = async (whereConditions) => {
     console.error(`❌ MongoDB inventory adjustments query failed:`, mongoError.message);
     return [];
   }
-};
-
-// Helper function to get items from sales invoice (handles both 'items' and 'lineItems' structures)
-const getInvoiceItems = (salesInvoice) => {
-  if (salesInvoice.items && Array.isArray(salesInvoice.items)) {
-    return salesInvoice.items;
-  }
-  if (salesInvoice.lineItems && Array.isArray(salesInvoice.lineItems)) {
-    // Convert lineItems to items format
-    return salesInvoice.lineItems.map(lineItem => ({
-      itemId: lineItem.itemData?._id || lineItem.itemId,
-      quantity: lineItem.quantity,
-      rate: lineItem.rate,
-      amount: lineItem.amount
-    }));
-  }
-  return [];
 };
 
 // Warehouse name normalization mapping (same as ShoeItemController)
@@ -1486,49 +1471,105 @@ export const getStockOnHandReport = async (req, res) => {
     const items = [...standaloneItems.map(item => ({ ...item.toObject ? item.toObject() : item, isFromGroup: false })), ...groupItems];
     console.log(`📊 Processing ${items.length} items — fetching all movements in bulk...`);
 
-    // ── BULK FETCH: 3 queries total instead of ~1000 ──────────────────────
-    const dayBeforeStart = new Date(startDateObj);
-    dayBeforeStart.setDate(dayBeforeStart.getDate() - 1);
-    dayBeforeStart.setHours(23, 59, 59, 999);
-
-    const [allPurchaseReceives, allTransferOrders, allSalesInvoices] = await Promise.all([
-      PurchaseReceive.find({ status: 'received', createdAt: { $lte: endDateObj } }).select('items toWarehouse createdAt').lean(),
-      TransferOrder.find({ status: 'completed', createdAt: { $lte: endDateObj } }).select('items sourceWarehouse destinationWarehouse createdAt').lean(),
-      SalesInvoice.find({ createdAt: { $gte: startDateObj, $lte: endDateObj } }).select('items lineItems warehouse createdAt').lean(),
+    // ── Stock movements since the start date ──────────────────────────────
+    // Closing stock is worked out backwards from each item's live stock (the
+    // figure the Inventory Summary shows) by taking off every movement made
+    // after the end date; opening stock then also takes off the movements
+    // inside the period. Starting from live stock keeps the two reports in
+    // step for today, including stock changed somewhere that leaves no record.
+    const since = { $gte: startDateObj };
+    const [allPurchaseReceives, allTransferOrders, allSalesInvoices, allAdjustments, allBills, allVendorCredits] = await Promise.all([
+      PurchaseReceive.find({ status: 'received', createdAt: since }).select('items toWarehouse createdAt').lean(),
+      // draft and in_transit orders have already left the source store; only transferred ones have arrived
+      TransferOrder.find({ status: { $in: ['draft', 'in_transit', 'transferred'] }, createdAt: since }).select('items status sourceWarehouse destinationWarehouse createdAt').lean(),
+      SalesInvoice.find({ createdAt: since }).select('lineItems category warehouse branch createdAt').lean(),
+      MongoInventoryAdjustment.find({ status: 'adjusted', createdAt: since }).select('items warehouse branch createdAt').lean(),
+      // Only direct bills add stock; bills raised from a purchase order get it from the receive
+      Bill.find({ status: { $in: ['open', 'completed'] }, sourceType: { $in: ['direct', null] }, createdAt: since }).select('items warehouse branch createdAt').lean(),
+      VendorCredit.find({ status: 'open', createdAt: since }).select('items warehouse createdAt').lean(),
     ]);
 
-    // Index movements by itemId for O(1) lookup
-    const prByItem = new Map();
+    // Movement lines don't always carry the item's id (adjustments store it as
+    // null), so fall back to the item's group and SKU, then its name
+    const itemKeyById = new Set();
+    const itemKeyByGroupSku = new Map();
+    const itemKeyByGroupName = new Map();
+    for (const item of items) {
+      const key = item._id?.toString();
+      if (!key) continue;
+      itemKeyById.add(key);
+      const groupId = item.itemGroupId?.toString() || '';
+      if (item.sku) itemKeyByGroupSku.set(`${groupId}|${item.sku.toLowerCase().trim()}`, key);
+      const name = (item.itemName || item.name || '').toLowerCase().trim();
+      if (name) itemKeyByGroupName.set(`${groupId}|${name}`, key);
+    }
+    const resolveItemKey = (id, groupId, sku, name) => {
+      if (id && itemKeyById.has(id.toString())) return id.toString();
+      const group = groupId ? groupId.toString() : '';
+      if (sku) {
+        const key = itemKeyByGroupSku.get(`${group}|${sku.toString().toLowerCase().trim()}`);
+        if (key) return key;
+      }
+      if (name) return itemKeyByGroupName.get(`${group}|${name.toString().toLowerCase().trim()}`) || null;
+      return null;
+    };
+
+    // Signed quantities: positive adds stock to the warehouse, negative takes it out
+    const movementsByItem = new Map();
+    const addMovement = (key, qty, warehouse, date) => {
+      if (!key || !qty) return;
+      if (!movementsByItem.has(key)) movementsByItem.set(key, []);
+      movementsByItem.get(key).push({ qty, warehouse, date: new Date(date) });
+    };
+
     for (const pr of allPurchaseReceives) {
       for (const it of (pr.items || [])) {
-        const id = it.itemId?.toString();
-        if (!id) continue;
-        if (!prByItem.has(id)) prByItem.set(id, []);
-        prByItem.get(id).push({ qty: parseFloat(it.receivedQuantity || it.quantity || it.received) || 0, warehouse: pr.toWarehouse, date: new Date(pr.createdAt) });
+        const key = resolveItemKey(it.itemId, it.itemGroupId, it.itemSku || it.sku, it.itemName);
+        addMovement(key, parseFloat(it.receivedQuantity || it.quantity || it.received) || 0, pr.toWarehouse, pr.createdAt);
       }
     }
-    const toInByItem = new Map();
-    const toOutByItem = new Map();
     for (const to of allTransferOrders) {
       for (const it of (to.items || [])) {
-        const id = it.itemId?.toString();
-        if (!id) continue;
+        const key = resolveItemKey(it.itemId, it.itemGroupId, it.itemSku, it.itemName);
         const qty = parseFloat(it.quantity) || 0;
-        const date = new Date(to.createdAt);
-        if (!toInByItem.has(id)) toInByItem.set(id, []);
-        toInByItem.get(id).push({ qty, warehouse: to.destinationWarehouse, date });
-        if (!toOutByItem.has(id)) toOutByItem.set(id, []);
-        toOutByItem.get(id).push({ qty, warehouse: to.sourceWarehouse, date });
+        addMovement(key, -qty, to.sourceWarehouse, to.createdAt);
+        if (to.status === 'transferred') addMovement(key, qty, to.destinationWarehouse, to.createdAt);
       }
     }
-    const salesByItem = new Map();
     for (const si of allSalesInvoices) {
-      const invoiceItems = getInvoiceItems(si);
-      for (const it of invoiceItems) {
-        const id = it.itemId?.toString();
-        if (!id) continue;
-        if (!salesByItem.has(id)) salesByItem.set(id, []);
-        salesByItem.get(id).push({ qty: parseFloat(it.quantity) || 0, warehouse: si.warehouse, date: new Date(si.createdAt) });
+      // Return, refund and cancel invoices put stock back, as they do when saved
+      const putsStockBack = ['return', 'refund', 'cancel'].includes((si.category || '').toLowerCase().trim());
+      const warehouseName = si.warehouse || si.branch || 'Warehouse';
+      for (const line of (si.lineItems || [])) {
+        const key = resolveItemKey(
+          line.itemData?._id || line.itemId,
+          line.itemData?.itemGroupId || line.itemGroupId,
+          line.itemData?.sku || line.itemSku,
+          line.itemData?.itemName || line.item
+        );
+        const qty = parseFloat(line.quantity) || 0;
+        addMovement(key, putsStockBack ? qty : -qty, warehouseName, si.createdAt);
+      }
+    }
+    for (const adj of allAdjustments) {
+      const warehouseName = adj.warehouse || adj.branch || 'Warehouse';
+      for (const it of (adj.items || [])) {
+        const key = resolveItemKey(it.itemId, it.itemGroupId, it.itemSku, it.itemName);
+        addMovement(key, parseFloat(it.quantityAdjusted) || 0, warehouseName, adj.createdAt);
+      }
+    }
+    for (const bill of allBills) {
+      const warehouseName = bill.warehouse || bill.branch || 'Warehouse';
+      for (const it of (bill.items || [])) {
+        const key = resolveItemKey(it.itemId, it.itemGroupId, it.itemSku, it.itemName);
+        addMovement(key, parseFloat(it.quantity) || 0, warehouseName, bill.createdAt);
+      }
+    }
+    for (const vc of allVendorCredits) {
+      const warehouseName = vc.warehouse || 'Warehouse';
+      for (const it of (vc.items || [])) {
+        const key = resolveItemKey(it.itemId, it.itemGroupId, it.itemSku, it.itemName);
+        addMovement(key, -(parseFloat(it.quantity) || 0), warehouseName, vc.createdAt);
       }
     }
     // ──────────────────────────────────────────────────────────────────────
@@ -1557,49 +1598,30 @@ export const getStockOnHandReport = async (req, res) => {
         const wsVariations = getWarehouseNameVariations(warehouseName);
         const wsMatch = (wh) => wh && (wsVariations.includes(wh) || wsVariations.includes(normalizeWarehouseName(wh)) || normalizeWarehouseName(wh) === warehouseName);
 
+        // Same live figure the Inventory Summary reads
+        const liveStock = parseFloat(warehouseStock.stockOnHand) || parseFloat(warehouseStock.stock) || 0;
+
+        const moves = (movementsByItem.get(itemId) || []).filter(m => wsMatch(m.warehouse));
+        // Stock entered when the item was created counts as stock in on that date
         const originalOpeningStock = parseFloat(warehouseStock.openingStock) || 0;
         const itemCreationDate = new Date(item.createdAt || '2020-01-01');
-
-        // Opening stock = stock before startDate
-        let openingStock = itemCreationDate < startDateObj ? originalOpeningStock : 0;
-
-        if (startDate && itemCreationDate < startDateObj) {
-          for (const r of (prByItem.get(itemId) || [])) {
-            if (wsMatch(r.warehouse) && r.date >= itemCreationDate && r.date <= dayBeforeStart) openingStock += r.qty;
-          }
-          for (const r of (toInByItem.get(itemId) || [])) {
-            if (wsMatch(r.warehouse) && r.date >= itemCreationDate && r.date <= dayBeforeStart) openingStock += r.qty;
-          }
-          for (const r of (toOutByItem.get(itemId) || [])) {
-            if (wsMatch(r.warehouse) && r.date >= itemCreationDate && r.date <= dayBeforeStart) openingStock -= r.qty;
-          }
-          for (const r of (salesByItem.get(itemId) || [])) {
-            if (wsMatch(r.warehouse) && r.date >= itemCreationDate && r.date <= dayBeforeStart) openingStock -= r.qty;
-          }
+        if (originalOpeningStock > 0 && itemCreationDate >= startDateObj) {
+          moves.push({ qty: originalOpeningStock, date: itemCreationDate });
         }
-        openingStock = Math.max(0, openingStock);
 
-        // Movements within period
+        let movedAfterEnd = 0;
         let stockIn = 0;
         let stockOut = 0;
-
-        if (itemCreationDate >= startDateObj && itemCreationDate <= endDateObj && originalOpeningStock > 0) {
-          stockIn += originalOpeningStock;
-        }
-        for (const r of (prByItem.get(itemId) || [])) {
-          if (wsMatch(r.warehouse) && r.date >= startDateObj && r.date <= endDateObj) stockIn += r.qty;
-        }
-        for (const r of (toInByItem.get(itemId) || [])) {
-          if (wsMatch(r.warehouse) && r.date >= startDateObj && r.date <= endDateObj) stockIn += r.qty;
-        }
-        for (const r of (toOutByItem.get(itemId) || [])) {
-          if (wsMatch(r.warehouse) && r.date >= startDateObj && r.date <= endDateObj) stockOut += r.qty;
-        }
-        for (const r of (salesByItem.get(itemId) || [])) {
-          if (wsMatch(r.warehouse) && r.date >= startDateObj && r.date <= endDateObj) stockOut += r.qty;
+        for (const m of moves) {
+          if (m.date > endDateObj) movedAfterEnd += m.qty;
+          else if (m.qty > 0) stockIn += m.qty;
+          else stockOut -= m.qty;
         }
 
-        const closingStock = Math.max(0, openingStock + stockIn - stockOut);
+        // Not floored at 0: negative stock (sold more than was recorded as
+        // there) shows here as it does in the Inventory Summary
+        const closingStock = liveStock - movedAfterEnd;
+        const openingStock = closingStock - stockIn + stockOut;
         const itemCost = parseFloat(item.costPrice) || 0;
         const itemSelling = parseFloat(item.sellingPrice) || 0;
         const isStoreLevel = !isAdmin && !isMainAdmin;
