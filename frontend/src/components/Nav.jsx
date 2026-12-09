@@ -34,7 +34,6 @@ import {
     ArrowUpRight,
     Wallet
 } from "lucide-react";
-import salesInventoryAccessConfig from "../config/salesInventoryAccess.json";
 import baseUrl from "../api/api.js";
 import rootfinLogo from "../assets/rootfin-logo.png";
 
@@ -81,20 +80,18 @@ const Nav = () => {
     const location = useLocation();
     const currentuser = JSON.parse(localStorage.getItem("rootfinuser")); // Convert back to an object
 
-    // Check if user has access to Sales and Inventory sections
-    // Admin users always have access, regular users need to be in the allowed list
-    const userEmail = currentuser?.email?.toLowerCase() || "";
+    const userRole = (currentuser?.role || "").toLowerCase();
     const isAdmin = currentuser?.power === 'admin';
-    const isSuperAdmin = (currentuser?.role || "").toLowerCase() === "superadmin";
+    const isSuperAdmin = userRole === "superadmin";
     const isAdminOrSuperAdmin = isAdmin || isSuperAdmin;
-    const isClusterManager = (currentuser?.role || "").toLowerCase() === "cluster_manager";
-    const isFinancialHead = (currentuser?.role || "").toLowerCase() === "financial_head";
+    const isClusterManager = userRole === "cluster_manager";
+    const isFinancialHead = userRole === "financial_head";
     // Ledgers are only for Admin, Super Admin and Financial Head (same rule as App.jsx)
-    const canSeeLedgers = isAdminOrSuperAdmin || (currentuser?.role || "").toLowerCase() === "admin" || isFinancialHead;
-    const isInAllowedList = salesInventoryAccessConfig.allowedEmails
-        .map(email => email.toLowerCase())
-        .includes(userEmail);
-    const hasSalesInventoryAccess = isAdmin || isInAllowedList;
+    const canSeeLedgers = isAdminOrSuperAdmin || userRole === "admin" || isFinancialHead;
+    // Sales and Inventory go by the role set in Manage Users: admins, Store Managers and Store Users.
+    // A login with no role counts as a Store User, the same way Manage Users lists it.
+    const isStoreLogin = userRole === "store_manager" || userRole === "store_user" || userRole === "";
+    const hasSalesInventoryAccess = isAdminOrSuperAdmin || userRole === "admin" || isStoreLogin;
 
     const activePath = location.pathname;
 

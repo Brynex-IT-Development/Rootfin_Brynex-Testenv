@@ -4,7 +4,6 @@ import { useState, useEffect, useRef } from "react";
 import { useLocation, useNavigate, Link } from 'react-router-dom';
 import { ArrowLeft, Bell } from 'lucide-react';
 import baseUrl from '../api/api';
-import salesInventoryAccessConfig from '../config/salesInventoryAccess.json';
 
 const API_URL = baseUrl?.baseUrl?.replace(/\/$/, "") || "http://localhost:7000";
 
@@ -323,14 +322,7 @@ const Header = (prop) => {
 
     const displayName = getDisplayName();
 
-    // Check if user has access to Sales and Inventory (beta features)
-    // Show BETA badge only for non-admin test users (not for admin)
-    const userEmail = currentUser?.email?.toLowerCase() || "";
     const isAdmin = currentUser?.power === 'admin';
-    const isInBetaList = salesInventoryAccessConfig.allowedEmails
-        .map(email => email.toLowerCase())
-        .includes(userEmail);
-    const hasBetaAccess = !isAdmin && isInBetaList; // Only show badge for non-admin beta testers
     const isClusterManager = (currentUser?.role || "").toLowerCase() === "cluster_manager";
     const isFinancialHead = (currentUser?.role || "").toLowerCase() === "financial_head";
 
