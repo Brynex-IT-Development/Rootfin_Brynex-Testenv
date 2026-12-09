@@ -15,6 +15,7 @@ import {
     ClipboardList,
     FileText,
     FolderClosed,
+    Gauge,
     HandCoins,
     Handshake,
     House,
@@ -150,8 +151,9 @@ const MANAGE_USERS_LINKS = [
     { to: "/manage-users/reset-password", label: "Reset Password", Icon: KeyRound },
 ];
 
-// Sales Report and Inventory Report need Sales & Inventory access
-const reportLinks = (withSalesInventory) => [
+// Sales Report and Inventory Report need Sales & Inventory access;
+// Expense Cap Report is for the roles that set expense limits (and cluster managers)
+const reportLinks = (withSalesInventory, withExpenseCap) => [
     { to: "/BookingReport", label: "Booking Report", Icon: CalendarCheck },
     { to: "/RentOutReport", label: "Rent Out Report", Icon: PackageOpen },
     { to: "/securityReport", label: "Security Report", Icon: ShieldCheck },
@@ -161,6 +163,7 @@ const reportLinks = (withSalesInventory) => [
         { to: "/reports/inventory", label: "Inventory Report", Icon: Boxes },
     ] : []),
     { to: "/reports/income-expense", label: "Income & Expense", Icon: Scale },
+    ...(withExpenseCap ? [{ to: "/reports/expense-cap", label: "Expense Cap Report", Icon: Gauge }] : []),
 ];
 
 // The menu each role sees, in order (same links and rules as before the redesign)
@@ -177,14 +180,14 @@ const buildMenu = (user, { isAdminOrSuperAdmin, isClusterManager, isFinancialHea
     const adminClose = navLink("admin-close", "Admin Close", LockKeyhole, "/AdminClose");
     const lateClosures = navLink("late-closures", "Late Closures", CalendarClock, "/PendingDaybookClosures");
     const income = navLink("income", "Income", HandCoins, "/income");
-    const reports = (withSalesInventory) =>
-        navGroup("reports", "Reports", ChartColumn, reportLinks(withSalesInventory), ["/reports/"]);
+    const reports = (withSalesInventory, withExpenseCap) =>
+        navGroup("reports", "Reports", ChartColumn, reportLinks(withSalesInventory, withExpenseCap), ["/reports/"]);
     const purchase = navGroup("purchase", "Purchase", Truck, PURCHASE_LINKS, ["/purchase/"]);
     const ledgers = navGroup("ledgers", "Ledgers", NotebookTabs, LEDGER_LINKS, ["/ledgers/"]);
 
     // Cluster manager: Financial Summary and Reports only
     if (isClusterManager) {
-        return [financialSummary, reports(true)];
+        return [financialSummary, reports(true, true)];
     }
 
     if (isFinancialHead) {
@@ -195,7 +198,7 @@ const buildMenu = (user, { isAdminOrSuperAdmin, isClusterManager, isFinancialHea
             closeReport,
             adminClose,
             lateClosures,
-            reports(true),
+            reports(true, true),
             purchase,
             ledgers,
             income,
@@ -213,7 +216,7 @@ const buildMenu = (user, { isAdminOrSuperAdmin, isClusterManager, isFinancialHea
             ["/inventory/", "/shoe-sales/items", "/shoe-sales/item-groups", "/shoe-sales/inactive"]),
         isAdminOrWarehouse && purchase,
         canSeeLedgers && ledgers,
-        reports(hasSalesInventoryAccess),
+        reports(hasSalesInventoryAccess, isAdminOrSuperAdmin),
         income,
         isAdminOrSuperAdmin && recordExpense,
         navLink("expenses", "All Expenses", Receipt, "/expenses"),
