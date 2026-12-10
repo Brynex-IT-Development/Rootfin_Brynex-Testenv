@@ -525,7 +525,7 @@ const RecordExpenses = () => {
         ledgerDate: tx.periodDate ? tx.periodDate.split("T")[0] : "-",
         branch: getBranchName(tx.locCode),
         expenseType: isDirect ? "Direct" : "Indirect",
-        paymentMethod: (tx.paymentMethod || "CASH").toUpperCase(),
+        paymentMethod: (tx.paymentMethod || "CASH").toUpperCase() + (tx.transferMode ? ` (${tx.transferMode})` : ""),
         bankAccount: tx.bankAccount || "-",
         amount: rawAmount,
         remarks: getCleanRemark(tx.remark),
@@ -804,8 +804,13 @@ const RecordExpenses = () => {
                         </td>
 
                         {/* Payment Method */}
-                        <td className="py-4 px-5 font-medium text-gray-800 uppercase text-xs">
+                        <td className="py-4 px-5 font-medium text-gray-800 uppercase text-xs whitespace-nowrap">
                           {tx.paymentMethod || "CASH"}
+                          {tx.transferMode && (
+                            <span className="ml-1.5 inline-block rounded-md bg-purple-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#9B48D7]">
+                              {tx.transferMode}
+                            </span>
+                          )}
                         </td>
 
                         {/* Bank Account */}

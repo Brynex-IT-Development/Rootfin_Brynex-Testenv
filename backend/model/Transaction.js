@@ -120,6 +120,8 @@ const transactionSchema = new mongoose.Schema(
 
     paymentMethod:{ type: String,  enum: ["cash","bank","upi","split"], required: true },
     bankAccount:  { type: String,  default: "" },
+    // Bank payments only: how the money was sent ("" when not recorded)
+    transferMode: { type: String,  enum: ["", "NEFT", "IMPS", "RTGS"], default: "" },
 
     date:         { type: Date,    required: true },
 

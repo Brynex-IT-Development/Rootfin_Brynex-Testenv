@@ -5,7 +5,10 @@ import baseUrl from '../api/api.js';
 import { CSVLink } from 'react-csv';
 import { Helmet } from "react-helmet";
 import { FiDownload, FiSearch, FiChevronDown, FiChevronUp } from "react-icons/fi";
+import { useSearchParams } from "react-router-dom";
 import useSidebar from '../hooks/useSidebar.js';
+import SalesByInvoiceView from '../components/SalesByInvoiceView.jsx';
+import SalesByGroupView from '../components/SalesByGroupView.jsx';
 
 // Add CSS animations
 const styles = `
@@ -74,22 +77,50 @@ if (typeof document !== 'undefined') {
   document.head.appendChild(styleSheet);
 }
 
+const reportTypeOptions = [
+  { value: "summary", label: "Sales Summary" },
+  { value: "by-invoice", label: "Sales by Invoice" },
+  { value: "by-item", label: "Sales by Item" },
+  { value: "by-group", label: "Sales by Group" },
+  { value: "returns", label: "Return Summary" }
+];
+
+const invoiceCategoryOptions = ["Shoes", "Shirts", "Accessories", "Others"].map(v => ({ value: v, label: v }));
+const invoiceSizeOptions = ["XS","S","M","L","XL","XXL","6","7","8","9","10","11","12","28","30","32","34","36","38","40","42"].map(v => ({ value: v, label: v }));
+
 const SalesReport = () => {
   const isSidebarOpen = useSidebar();
+  const [searchParams] = useSearchParams();
   const todayStr = new Date().toISOString().split('T')[0];
   const [fromDate, setFromDate] = useState(todayStr);
   const [toDate, setToDate] = useState(todayStr);
   const [selectedStore, setSelectedStore] = useState("all");
-  const [reportType, setReportType] = useState("summary");
+  // ?type=by-invoice / ?type=by-group preselects a report (old standalone URLs redirect here)
+  const [reportType, setReportType] = useState(() => {
+    const t = searchParams.get("type");
+    return reportTypeOptions.some(o => o.value === t) ? t : "summary";
+  });
+  // The report type the currently displayed data was fetched for
+  const [loadedType, setLoadedType] = useState(null);
   const [loading, setLoading] = useState(false);
   const [reportData, setReportData] = useState(null);
   const [csvData, setCsvData] = useState([]);
+  const [csvHeaders, setCsvHeaders] = useState(null);
   const [showPaymentBreakdown, setShowPaymentBreakdown] = useState(false);
-  
-  // Advanced filtering removed as requested
+
+  // Extra filters for "Sales by Invoice"
+  const [categoryFilter, setCategoryFilter] = useState(null);
+  const [sizeFilter, setSizeFilter] = useState(null);
+  const [skuSearch, setSkuSearch] = useState("");
+  const [customerSearch, setCustomerSearch] = useState("");
+  const hasInvoiceFilters = categoryFilter || sizeFilter || skuSearch || customerSearch;
+  const clearInvoiceFilters = () => { setCategoryFilter(null); setSizeFilter(null); setSkuSearch(""); setCustomerSearch(""); };
 
   const currentUser = JSON.parse(localStorage.getItem("rootfinuser"));
   const isAdmin = (currentUser?.power || "").toLowerCase() === "admin";
+  const isWarehouse = (currentUser?.power || "").toLowerCase() === "warehouse";
+  const isMainAdmin = currentUser?.locCode === '858' || currentUser?.locCode === '103' || (currentUser?.email && ['officebrynex@gmail.com'].includes(currentUser.email.toLowerCase()));
+  const canSeeCost = isAdmin || isWarehouse || isMainAdmin;
   const isClusterManager = (currentUser?.role || "").toLowerCase() === "cluster_manager";
   const clusterAllowedLocCodes = currentUser?.allowedLocCodes || [];
   const canSelectStore = isAdmin || isClusterManager;
@@ -134,19 +165,40 @@ const SalesReport = () => {
     { value: "103", label: "WAREHOUSE" }
   ];
 
-  const reportTypeOptions = [
-    { value: "summary", label: "Sales Summary" },
-    { value: "by-item", label: "Sales by Item" },
-    { value: "returns", label: "Return Summary" }
-  ];
+  const handleReportTypeChange = (type) => {
+    if (type === reportType) return;
+    setReportType(type);
+    setReportData(null);
+    setLoadedType(null);
+    setCsvData([]);
+    setCsvHeaders(null);
+  };
 
-  // Advanced filtering options removed
+  // Totals for Sales by Invoice exclude returned invoices (itemCount === 0)
+  const withInvoiceSummary = (data) => {
+    const allInvoices = data.invoices || [];
+    const nonReturned = allInvoices.filter(inv => inv.itemCount > 0);
+    const totalSales = nonReturned.reduce((s, inv) => s + (inv.totalAmount || 0), 0);
+    const totalItems = nonReturned.reduce((s, inv) => s + (inv.itemCount || 0), 0);
+    return {
+      ...data,
+      summary: {
+        ...(data.summary || {}),
+        totalInvoices: nonReturned.length,
+        totalSales,
+        totalItems,
+        avgInvoiceValue: nonReturned.length > 0 ? totalSales / nonReturned.length : 0,
+        returnedCount: allInvoices.length - nonReturned.length
+      }
+    };
+  };
 
   const fetchReport = async () => {
+    const type = reportType;
     setLoading(true);
     try {
-      const endpoint = `api/reports/sales/${reportType}`;
-      
+      const endpoint = `api/reports/sales/${type}`;
+
       const params = new URLSearchParams({
         dateFrom: fromDate,
         dateTo: toDate,
@@ -157,9 +209,15 @@ const SalesReport = () => {
         ...(isClusterManager && clusterAllowedLocCodes.length > 0
           ? { allowedLocCodes: clusterAllowedLocCodes.join(",") }
           : {}),
+        ...(type === "by-invoice" ? {
+          ...(categoryFilter && { category: categoryFilter }),
+          ...(skuSearch && { sku: skuSearch }),
+          ...(sizeFilter && { size: sizeFilter }),
+          ...(customerSearch && { customer: customerSearch })
+        } : {}),
       });
 
-      console.log("🔍 Fetching report - Store:", selectedStore, "ReportType:", reportType);
+      console.log("🔍 Fetching report - Store:", selectedStore, "ReportType:", type);
 
       const response = await fetch(`${baseUrl.baseUrl}${endpoint}?${params}`);
       
@@ -174,8 +232,10 @@ const SalesReport = () => {
 
       if (result.success) {
         console.log("✅ Report data received");
-        setReportData(result.data);
-        prepareCsvData(result.data, reportType);
+        const data = type === "by-invoice" ? withInvoiceSummary(result.data) : result.data;
+        setReportData(data);
+        setLoadedType(type);
+        prepareCsvData(data, type);
       } else {
         alert("Failed to fetch report: " + (result.message || "Unknown error"));
       }
@@ -189,7 +249,37 @@ const SalesReport = () => {
 
   const prepareCsvData = (data, type) => {
     let csv = [];
-    if (type === "summary") {
+    let headers = null;
+    if (type === "by-invoice") {
+      csv = data.invoices?.map(inv => ({
+        Date: inv.date,
+        "Invoice No": inv.invoiceNumber,
+        Customer: inv.customer,
+        SKU: inv.skus || "N/A",
+        Category: inv.category,
+        "Item Count": inv.itemCount,
+        "Total Amount": inv.totalAmount,
+        Discount: inv.discount,
+        ...(canSeeCost ? { "Net Amount": inv.netAmount, Profit: inv.profit || 0 } : {}),
+        "Payment Method": inv.paymentMethod,
+        Branch: inv.branch,
+        Status: inv.itemCount === 0 ? "RETURNED" : "Active"
+      })) || [];
+    } else if (type === "by-group") {
+      // Explicit headers: size labels like "8" are numeric keys and would
+      // otherwise be reordered ahead of "Group Name" by JS object key ordering.
+      const sizes = data.sizes || [];
+      headers = [
+        { label: "Group Name", key: "groupName" },
+        ...sizes.map(s => ({ label: String(s), key: `size_${s}` })),
+        { label: "Total", key: "total" },
+      ];
+      csv = (data.rows || []).map(r => {
+        const row = { groupName: r.groupName, total: r.total };
+        sizes.forEach(s => { row[`size_${s}`] = r.sizes?.[s] || 0; });
+        return row;
+      });
+    } else if (type === "summary") {
       csv = data.invoices?.map(inv => ({
         Date: inv.date,
         "Invoice No": inv.invoiceNumber,
@@ -221,6 +311,7 @@ const SalesReport = () => {
         Branch: ret.branch
       })) || [];
     }
+    setCsvHeaders(headers);
     setCsvData(csv);
   };
 
@@ -390,7 +481,7 @@ const SalesReport = () => {
               <Select
                 options={reportTypeOptions}
                 value={reportTypeOptions.find(r => r.value === reportType)}
-                onChange={(opt) => setReportType(opt.value)}
+                onChange={(opt) => handleReportTypeChange(opt.value)}
                 styles={{
                   control: (base, state) => ({
                     ...base,
@@ -404,6 +495,64 @@ const SalesReport = () => {
               />
             </div>
           </div>
+
+          {/* Extra filters for Sales by Invoice */}
+          {reportType === "by-invoice" && (
+            <div className="grid gap-5 mt-5 pt-5 border-t border-gray-100" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
+              <div>
+                <label className="block mb-2 text-sm font-medium text-[#495057]">Category</label>
+                <Select
+                  options={invoiceCategoryOptions}
+                  value={invoiceCategoryOptions.find(o => o.value === categoryFilter) || null}
+                  onChange={(opt) => setCategoryFilter(opt ? opt.value : null)}
+                  isClearable
+                  placeholder="All Categories"
+                  styles={{ control: (base) => ({ ...base, borderRadius: "8px", borderColor: "#dee2e6", padding: "4px 8px" }) }}
+                />
+              </div>
+              <div>
+                <label className="block mb-2 text-sm font-medium text-[#495057]">Size</label>
+                <Select
+                  options={invoiceSizeOptions}
+                  value={invoiceSizeOptions.find(o => o.value === sizeFilter) || null}
+                  onChange={(opt) => setSizeFilter(opt ? opt.value : null)}
+                  isClearable
+                  placeholder="All Sizes"
+                  styles={{ control: (base) => ({ ...base, borderRadius: "8px", borderColor: "#dee2e6", padding: "4px 8px" }) }}
+                />
+              </div>
+              <div>
+                <label className="block mb-2 text-sm font-medium text-[#495057]">Item SKU</label>
+                <input
+                  type="text"
+                  value={skuSearch}
+                  onChange={(e) => setSkuSearch(e.target.value)}
+                  placeholder="Search by SKU"
+                  className="w-full px-4 py-3 text-sm border border-[#dee2e6] rounded-lg outline-none focus:border-[#a855f7]"
+                />
+              </div>
+              <div>
+                <label className="block mb-2 text-sm font-medium text-[#495057]">Customer</label>
+                <input
+                  type="text"
+                  value={customerSearch}
+                  onChange={(e) => setCustomerSearch(e.target.value)}
+                  placeholder="Search Customer"
+                  className="w-full px-4 py-3 text-sm border border-[#dee2e6] rounded-lg outline-none focus:border-[#a855f7]"
+                />
+              </div>
+              {hasInvoiceFilters && (
+                <div className="flex items-end">
+                  <button
+                    onClick={clearInvoiceFilters}
+                    className="px-5 py-3 text-sm font-medium text-purple-600 border border-purple-500 rounded-lg bg-white hover:bg-purple-50 transition-colors"
+                  >
+                    Clear Filters
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Action Buttons */}
@@ -454,7 +603,8 @@ const SalesReport = () => {
           {csvData.length > 0 && (
             <CSVLink
               data={csvData}
-              filename={`sales-report-${fromDate}-to-${toDate}.csv`}
+              {...(csvHeaders ? { headers: csvHeaders } : {})}
+              filename={`sales-${loadedType === "summary" ? "report" : loadedType}-${fromDate}-to-${toDate}.csv`}
               style={{
                 padding: "12px 24px",
                 backgroundColor: "#a855f7",
@@ -497,7 +647,7 @@ const SalesReport = () => {
             border: "1px solid #e9ecef",
             animation: "fadeIn 0.5s ease-in-out"
           }}>
-            {reportType === "summary" && (
+            {loadedType === "summary" && (
               <>
                 <div style={{ 
                   marginBottom: "32px",
@@ -965,7 +1115,7 @@ const SalesReport = () => {
               </>
             )}
 
-            {reportType === "by-item" && (
+            {loadedType === "by-item" && (
               <>
                 <div style={{ 
                   marginBottom: "32px",
@@ -1273,7 +1423,31 @@ const SalesReport = () => {
               </>
             )}
 
-            {reportType === "returns" && (
+            {(loadedType === "by-invoice" || loadedType === "by-group") && (
+              <div style={{
+                marginBottom: "24px",
+                paddingBottom: "20px",
+                borderBottom: "2px solid #f8f9fa"
+              }}>
+                <h2 style={{
+                  margin: "0 0 8px 0",
+                  fontSize: "24px",
+                  fontWeight: "600",
+                  color: "#2c3e50"
+                }}>{loadedType === "by-invoice" ? "Sales by Invoice" : "Sales by Group"}</h2>
+                <p style={{
+                  margin: 0,
+                  color: "#6c757d",
+                  fontSize: "14px"
+                }}>{loadedType === "by-invoice"
+                  ? "Invoice-level sales for the selected period (returned invoices are excluded from totals)"
+                  : "Units sold grouped by item group and size"}</p>
+              </div>
+            )}
+            {loadedType === "by-invoice" && <SalesByInvoiceView data={reportData} />}
+            {loadedType === "by-group" && <SalesByGroupView data={reportData} />}
+
+            {loadedType === "returns" && (
               <>
                 <div style={{ 
                   marginBottom: "32px",

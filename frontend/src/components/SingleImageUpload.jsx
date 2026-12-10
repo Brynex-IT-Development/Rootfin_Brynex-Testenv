@@ -15,12 +15,14 @@ import {
  * @param {String} existingImage - Existing image base64 string
  * @param {Function} onRemoveImage - Callback to remove image
  * @param {Boolean} required - Whether the field is required
+ * @param {Number} maxSize - Optional strict size cap in bytes; images are compressed to fit under it
  */
 const SingleImageUpload = ({
   onImageSelect,
   existingImage = null,
   onRemoveImage,
   required = false,
+  maxSize,
 }) => {
   const fileInputRef = useRef(null);
   const [uploading, setUploading] = useState(false);
@@ -64,7 +66,7 @@ const SingleImageUpload = ({
     setErrors([]);
 
     try {
-      const { images, errors: processingErrors } = await processImageFiles([file]);
+      const { images, errors: processingErrors } = await processImageFiles([file], { maxSize });
       if (processingErrors.length > 0) setErrors(processingErrors);
       if (images[0]) onImageSelect(images[0]);
     } catch (error) {
@@ -106,7 +108,9 @@ const SingleImageUpload = ({
               Drag image here or browse
             </p>
             <p className="mt-2 text-xs leading-5 text-[#94a3b8]">
-              Images up to {IMAGE_CONFIG.MAX_SOURCE_FILE_SIZE / (1024 * 1024)}MB are compressed automatically
+              {maxSize
+                ? `Images are compressed automatically to under ${maxSize / (1024 * 1024)}MB`
+                : `Images up to ${IMAGE_CONFIG.MAX_SOURCE_FILE_SIZE / (1024 * 1024)}MB are compressed automatically`}
             </p>
             <button
               type="button"

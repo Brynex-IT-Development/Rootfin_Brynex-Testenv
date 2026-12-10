@@ -17,6 +17,22 @@ const firstOfMonth = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
 };
 
+// Dropdown-style filter buttons (Categories, Store / Department). index.css
+// forces every non-submit <button> to display:inline-block, inherit its
+// font-size and have a transparent border; the "!" utilities win over that,
+// so the arrow stays on the same line and the box matches the date inputs.
+const filterButtonClass =
+  "w-full h-[38px] bg-white border! border-gray-300! rounded-lg px-3 text-xs! leading-none font-medium text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600! transition-all shadow-sm cursor-pointer text-left flex! items-center justify-between gap-2";
+
+// Day whose saved closing is the opening balance for `fromDate` ("YYYY-MM-DD"):
+// the day before, but never before 2025-01-01 (same rule as Financial Summary).
+const openingDateFor = (fromDate) => {
+  const [y, m, d] = String(fromDate).split("-").map(Number);
+  if (!y || !m || !d) return fromDate;
+  if (fromDate < "2025-01-01") return "2025-01-01";
+  return new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10);
+};
+
 const STORE_LIST = [
   { locName: "Dappr Squad", locCode: "555" },
   { locName: "G-Edappal", locCode: "707" },
@@ -241,7 +257,9 @@ export default function IncomeExpenseReport() {
   const [toDate, setToDate] = useState(today());
   const [filterCategories, setFilterCategories] = useState([]);
   const [showCategoryDropdown, setShowCategoryDropdown] = useState(false);
-  const [selectedStore, setSelectedStore] = useState("all");
+  // Store / Department filter: the picked locCodes; empty = all of them
+  const [selectedStores, setSelectedStores] = useState([]);
+  const [showStoreDropdown, setShowStoreDropdown] = useState(false);
 
   const [incomeRows, setIncomeRows] = useState([]);
   const [returnableIncomeRows, setReturnableIncomeRows] = useState([]);
@@ -249,6 +267,10 @@ export default function IncomeExpenseReport() {
   const [holdedSecurityRefundRows, setHoldedSecurityRefundRows] = useState([]);
   const [cashToBankRows, setCashToBankRows] = useState([]);
   const [bankToCashRows, setBankToCashRows] = useState([]);
+  // Opening balance per fetched store for the day before From Date:
+  // { locCode, cash, rbl, bank, upi, found }, all read the way Day Book does
+  const [openingBalances, setOpeningBalances] = useState([]);
+  const [openingDate, setOpeningDate] = useState("");
 
   const [loading, setLoading] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
@@ -265,6 +287,10 @@ export default function IncomeExpenseReport() {
       if (categoryDropdown && !categoryDropdown.contains(event.target)) {
         setShowCategoryDropdown(false);
       }
+      const storeDropdown = document.getElementById('store-dropdown-container');
+      if (storeDropdown && !storeDropdown.contains(event.target)) {
+        setShowStoreDropdown(false);
+      }
     };
 
     document.addEventListener('mousedown', handleClickOutside);
@@ -275,10 +301,49 @@ export default function IncomeExpenseReport() {
   const ALL_LOC_CODES = isClusterManager
     ? clusterAllowedLocCodes
     : STORE_LIST.map(s => s.locCode);
-  const ALL_STORES_ONLY = ALL_LOC_CODES.filter(lc => !DEPT_LOC_CODES.includes(lc));
-  const ALL_DEPTS_ONLY = ALL_LOC_CODES.filter(lc => DEPT_LOC_CODES.includes(lc));
+  // Choices in the Store / Department filter
+  const storeOptions = isClusterManager
+    ? STORE_LIST.filter((s) => clusterAllowedLocCodes.includes(s.locCode) && !DEPT_LOC_CODES.includes(s.locCode))
+    : STORE_LIST.filter((s) => !DEPT_LOC_CODES.includes(s.locCode));
+  const deptOptions = (isAdmin || isSuperAdmin || isFinancialHead)
+    ? STORE_LIST.filter((s) => DEPT_LOC_CODES.includes(s.locCode))
+    : [];
+  const storeOptionCodes = storeOptions.map((s) => s.locCode);
+  const deptOptionCodes = deptOptions.map((s) => s.locCode);
+  const allChoiceLabel = isClusterManager ? "All My Stores" : "All (Stores & Departments)";
 
-  const locCode = canSelectStore ? selectedStore : (user.locCode || "");
+  const sameCodes = (a, b) => a.length === b.length && a.every((c) => b.includes(c));
+  const hasAllCodes = (codes) => codes.length > 0 && codes.every((c) => selectedStores.includes(c));
+
+  const toggleStoreCode = (code) =>
+    setSelectedStores((prev) => (prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]));
+
+  // Ticks or unticks a whole group (Stores / Departments)
+  const toggleStoreGroup = (codes) =>
+    setSelectedStores((prev) =>
+      codes.every((c) => prev.includes(c))
+        ? prev.filter((c) => !codes.includes(c))
+        : [...prev, ...codes.filter((c) => !prev.includes(c))]
+    );
+
+  const storeName = (code) => STORE_LIST.find((s) => s.locCode === code)?.locName || code;
+
+  // Short text for the dropdown button
+  const getStoreSelectionLabel = () => {
+    if (selectedStores.length === 0) return allChoiceLabel;
+    if (sameCodes(selectedStores, storeOptionCodes)) return isClusterManager ? "All My Stores" : "All Stores";
+    if (deptOptionCodes.length && sameCodes(selectedStores, deptOptionCodes)) return "All Departments";
+    if (selectedStores.length === 1) return storeName(selectedStores[0]);
+    return `${selectedStores.length} selected`;
+  };
+
+  // Full text for the printed report header
+  const getStoreFilterText = () => {
+    const label = getStoreSelectionLabel();
+    return selectedStores.length > 1 && label.endsWith("selected")
+      ? selectedStores.map(storeName).join(", ")
+      : label;
+  };
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -289,6 +354,7 @@ export default function IncomeExpenseReport() {
     setHoldedSecurityRefundRows([]);
     setCashToBankRows([]);
     setBankToCashRows([]);
+    setOpeningBalances([]);
     setExpanded({});
     try {
       const API = baseUrl?.baseUrl?.replace(/\/$/, "") || "http://localhost:7000";
@@ -301,261 +367,369 @@ export default function IncomeExpenseReport() {
         } catch (e) { console.warn("TWS fetch error:", url, e.message); return {}; }
       };
 
-      let locCodesToFetch = [locCode];
-      if (locCode === "all" || !locCode) {
-        locCodesToFetch = ALL_LOC_CODES;
-      } else if (locCode === "all_stores") {
-        locCodesToFetch = ALL_STORES_ONLY;
-      } else if (locCode === "all_depts") {
-        locCodesToFetch = ALL_DEPTS_ONLY;
-      }
+      // Store users: their own store. Others: the ticked stores, or all of them.
+      const locCodesToFetch = !canSelectStore
+        ? (user.locCode ? [String(user.locCode)] : [])
+        : selectedStores.length > 0
+          ? selectedStores
+          : ALL_LOC_CODES;
+      // "All" for admins / financial head: one LocCode=all query covers every
+      // store and department. Cluster managers always query their own stores.
+      const queryAllMongo = canSelectStore && selectedStores.length === 0 && !isClusterManager;
+      // Store code given to rows that come back without one
+      const locCode = locCodesToFetch.length === 1 ? locCodesToFetch[0] : "";
 
-      // TWS rental endpoints only exist for retail stores, so exclude department codes
-      const twsLocCodes = locCodesToFetch.filter(lc => !DEPT_LOC_CODES.includes(lc));
+      const fetchJson = (url) =>
+        fetch(url).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
 
-      const twsResults = await Promise.all(
-        twsLocCodes.map(lc => Promise.all([
-          safeFetch(`${TWS_BASE}/GetBookingList?LocCode=${lc}&DateFrom=${fromDate}&DateTo=${toDate}`),
-          safeFetch(`${TWS_BASE}/GetRentoutList?LocCode=${lc}&DateFrom=${fromDate}&DateTo=${toDate}`),
-          safeFetch(`${TWS_BASE}/GetReturnList?LocCode=${lc}&DateFrom=${fromDate}&DateTo=${toDate}`),
-          safeFetch(`${TWS_BASE}/GetDeleteList?LocCode=${lc}&DateFrom=${fromDate}&DateTo=${toDate}`),
-        ]))
+      // Card / UPI that came in at one store on one day: that day's Bank and
+      // UPI totals in Day Book (Datewisedaybook), worked out the same way.
+      // Every booking, rent-out, return and cancel (with edits made in Day Book
+      // applied) plus the store's own entries (not admin ones), returns and
+      // refunds counted as money going out.
+      const dayBookBankUpi = async (lc, day) => {
+        const isStore = !DEPT_LOC_CODES.includes(lc);
+        const tws = (list) => isStore
+          ? safeFetch(`${TWS_BASE}/${list}?LocCode=${lc}&DateFrom=${day}&DateTo=${day}`)
+          : Promise.resolve({});
+        const [booking, rentout, returned, deleted, mongo, edited] = await Promise.all([
+          tws("GetBookingList"),
+          tws("GetRentoutList"),
+          tws("GetReturnList"),
+          tws("GetDeleteList"),
+          fetchJson(`${API}/user/Getpayment?LocCode=${lc}&DateFrom=${day}&DateTo=${day}`),
+          fetchJson(`${API}/api/tws/getEditedTransactions?fromDate=${day}&toDate=${day}&locCode=${lc}`),
+        ]);
+        const list = (json) => json?.dataSet?.data || [];
+        // A return or cancel paid back through Razorpay has no bank / UPI part
+        const refund = (item, bankField, upiField) => {
+          const viaRbl = Number(item.rblRazorPay || 0) !== 0;
+          return {
+            bank: viaRbl ? 0 : -Math.abs(Number(item[bankField] || 0)),
+            upi: viaRbl ? 0 : -Math.abs(Number(item[upiField] || 0)),
+          };
+        };
+        const twsRows = [
+          ...list(booking).map((i) => ({ invoiceNo: i.invoiceNo, type: "booking", bank: Number(i.bookingBankAmount || 0), upi: Number(i.bookingUPIAmount || 0) })),
+          ...list(rentout).map((i) => ({ invoiceNo: i.invoiceNo, type: "rentout", bank: Number(i.rentoutBankAmount || 0), upi: Number(i.rentoutUPIAmount || 0) })),
+          ...list(returned).map((i) => ({ invoiceNo: i.invoiceNo, type: "return", ...refund(i, "returnBankAmount", "returnUPIAmount") })),
+          ...list(deleted).map((i) => ({ invoiceNo: i.invoiceNo, type: "cancel", ...refund(i, "deleteBankAmount", "deleteUPIAmount") })),
+        ];
+        // Edited amounts replace the TWS ones (matched on invoice + type)
+        const edits = new Map();
+        (edited?.data || []).forEach((row) => {
+          const key = `${String(row.invoiceNo || row.invoice).trim()}-${(row.type || row.Category || "").toLowerCase()}`;
+          edits.set(key, { _id: row._id, bank: Number(row.bank || 0), upi: Number(row.upi || 0) });
+        });
+        const finalTws = twsRows.map((t) => edits.get(`${String(t.invoiceNo).trim()}-${t.type}`) || t);
+        const mongoTxns = Array.isArray(mongo) ? mongo : (mongo?.data || []);
+        const mongoRows = mongoTxns.filter((tx) => !tx.isAdminLevel).map((tx) => {
+          const inv = (tx.invoiceNo || "").toUpperCase();
+          const isReturn = (tx.type || "").toLowerCase() === "return"
+            || (tx.subCategory || "").toLowerCase().includes("return")
+            || (tx.category || "").toLowerCase().includes("return")
+            || inv.startsWith("RTN-") || inv.startsWith("RET-");
+          const bank = Number(tx.bank || 0);
+          const upi = Number(tx.upi || 0);
+          return { _id: tx._id, bank: isReturn ? -Math.abs(bank) : bank, upi: isReturn ? -Math.abs(upi) : upi };
+        });
+        // Same entry twice (same _id) counts once, as in Day Book
+        const rows = Array.from(
+          new Map([...finalTws, ...mongoRows].map((r, i) => [r._id ? String(r._id) : `row-${i}`, r])).values()
+        );
+        const add = (v) => (isNaN(+v) ? 0 : +v);
+        return rows.reduce((s, r) => ({ bank: s.bank + add(r.bank), upi: s.upi + add(r.upi) }), { bank: 0, upi: 0 });
+      };
+
+      // Opening balance per store for the day before From Date, as Day Book
+      // reads it: Cash / Razorpay = that day's saved closing (cash, falling back
+      // to Closecash, plus RBL; none saved = 0); Card / UPI = the bank and UPI
+      // that came in that day (above). Runs alongside the other requests.
+      const openingDay = openingDateFor(fromDate);
+      const openingPromise = Promise.all(
+        locCodesToFetch.map(async (lc) => {
+          const [saved, { bank, upi }] = await Promise.all([
+            fetchJson(`${API}/user/getsaveCashBank?locCode=${lc}&date=${openingDay}`),
+            dayBookBankUpi(lc, openingDay).catch((err) => {
+              console.warn(`Opening Card / UPI: could not load ${lc} for ${openingDay}:`, err);
+              return { bank: 0, upi: 0 };
+            }),
+          ]);
+          return {
+            locCode: lc,
+            cash: Number(saved?.data?.cash ?? saved?.data?.Closecash ?? 0) || 0,
+            rbl: Number(saved?.data?.rbl ?? 0) || 0,
+            bank,
+            upi,
+            found: !!saved?.data,
+          };
+        })
       );
 
-      const withLoc = (rows, lc) => (rows || []).map((item) => ({ ...item, locCode: item.locCode || lc }));
-      const bookingData = { dataSet: { data: twsResults.flatMap((r, i) => withLoc(r[0]?.dataSet?.data, twsLocCodes[i])) } };
-      const rentoutData = { dataSet: { data: twsResults.flatMap((r, i) => withLoc(r[1]?.dataSet?.data, twsLocCodes[i])) } };
-      const returnData = { dataSet: { data: twsResults.flatMap((r, i) => withLoc(r[2]?.dataSet?.data, twsLocCodes[i])) } };
-      const cancelData = { dataSet: { data: twsResults.flatMap((r, i) => withLoc(r[3]?.dataSet?.data, twsLocCodes[i])) } };
+      // Fetches and sorts the transactions of `from`..`to` for the stores above
+      // into the report's sections (also used for the day before From Date).
+      const loadRows = async (from, to) => {
+        // TWS rental endpoints only exist for retail stores, so exclude department codes
+        const twsLocCodes = locCodesToFetch.filter(lc => !DEPT_LOC_CODES.includes(lc));
 
-      let mongoJson = { data: [] };
-      if (locCode === "all" || (!locCode && canSelectStore)) {
-        // Query LocCode=all directly for 100% complete Mongo transactions across all stores & departments
-        const mongoRes = await fetch(`${API}/user/Getpayment?LocCode=all&DateFrom=${fromDate}&DateTo=${toDate}`);
-        mongoJson = mongoRes.ok ? await mongoRes.json() : {};
-      } else if (locCode === "all_stores" || locCode === "all_depts" || (isClusterManager && (!locCode || locCode === "all"))) {
-        const mongoResults = await Promise.all(
-          locCodesToFetch.map(lc =>
-            fetch(`${API}/user/Getpayment?LocCode=${lc}&DateFrom=${fromDate}&DateTo=${toDate}`)
-              .then(r => r.ok ? r.json() : {})
-              .catch(() => ({}))
-          )
+        const twsResults = await Promise.all(
+          twsLocCodes.map(lc => Promise.all([
+            safeFetch(`${TWS_BASE}/GetBookingList?LocCode=${lc}&DateFrom=${from}&DateTo=${to}`),
+            safeFetch(`${TWS_BASE}/GetRentoutList?LocCode=${lc}&DateFrom=${from}&DateTo=${to}`),
+            safeFetch(`${TWS_BASE}/GetReturnList?LocCode=${lc}&DateFrom=${from}&DateTo=${to}`),
+            safeFetch(`${TWS_BASE}/GetDeleteList?LocCode=${lc}&DateFrom=${from}&DateTo=${to}`),
+          ]))
         );
-        const merged = mongoResults.flatMap(r => Array.isArray(r) ? r : (r?.data || []));
-        mongoJson = { data: merged };
-      } else {
-        const mongoRes = await fetch(`${API}/user/Getpayment?LocCode=${locCode}&DateFrom=${fromDate}&DateTo=${toDate}`);
-        mongoJson = mongoRes.ok ? await mongoRes.json() : {};
-      }
 
-      // Booking -> Income
-      const bookingList = (bookingData?.dataSet?.data || []).map(item => ({
-        date: (item.bookingDate || "").split("T")[0],
-        invoiceNo: item.invoiceNo,
-        customerName: item.customerName || "",
-        category: "Booking",
-        subCategory: "Advance",
-        cash: Number(item.bookingCashAmount || 0),
-        rbl: Number(item.rblRazorPay || 0),
-        bank: Number(item.bookingBankAmount || 0),
-        upi: Number(item.bookingUPIAmount || 0),
-        locCode: item.locCode || locCode,
-      }));
+        const withLoc = (rows, lc) => (rows || []).map((item) => ({ ...item, locCode: item.locCode || lc }));
+        const bookingData = { dataSet: { data: twsResults.flatMap((r, i) => withLoc(r[0]?.dataSet?.data, twsLocCodes[i])) } };
+        const rentoutData = { dataSet: { data: twsResults.flatMap((r, i) => withLoc(r[1]?.dataSet?.data, twsLocCodes[i])) } };
+        const returnData = { dataSet: { data: twsResults.flatMap((r, i) => withLoc(r[2]?.dataSet?.data, twsLocCodes[i])) } };
+        const cancelData = { dataSet: { data: twsResults.flatMap((r, i) => withLoc(r[3]?.dataSet?.data, twsLocCodes[i])) } };
 
-      // RentOut -> Split into Income (Balance Payable) and Returnable Income (Security)
-      const rentoutIncomeList = [];
-      const returnableList = [];
+        let mongoJson = { data: [] };
+        if (queryAllMongo) {
+          // Query LocCode=all directly for 100% complete Mongo transactions across all stores & departments
+          const mongoRes = await fetch(`${API}/user/Getpayment?LocCode=all&DateFrom=${from}&DateTo=${to}`);
+          mongoJson = mongoRes.ok ? await mongoRes.json() : {};
+        } else if (locCodesToFetch.length > 1) {
+          // Several stores: one query each (a transaction has one locCode, so no overlap)
+          const mongoResults = await Promise.all(
+            locCodesToFetch.map(lc =>
+              fetch(`${API}/user/Getpayment?LocCode=${lc}&DateFrom=${from}&DateTo=${to}`)
+                .then(r => r.ok ? r.json() : {})
+                .catch(() => ({}))
+            )
+          );
+          const merged = mongoResults.flatMap(r => Array.isArray(r) ? r : (r?.data || []));
+          mongoJson = { data: merged };
+        } else if (locCodesToFetch.length === 1) {
+          const mongoRes = await fetch(`${API}/user/Getpayment?LocCode=${locCode}&DateFrom=${from}&DateTo=${to}`);
+          mongoJson = mongoRes.ok ? await mongoRes.json() : {};
+        }
 
-      (rentoutData?.dataSet?.data || []).forEach(item => {
-        const security = Number(item.securityAmount || 0);
-        const advance = Number(item.advanceAmount || 0);
-        const balancePayable = Number(item.invoiceAmount || 0) - advance;
-        const cash = Number(item.rentoutCashAmount || 0);
-        const rbl = Number(item.rblRazorPay || 0);
-        const bank = Number(item.rentoutBankAmount || 0);
-        const upi = Number(item.rentoutUPIAmount || 0);
-        const base = {
-          date: (item.rentOutDate || "").split("T")[0],
+        // Booking -> Income
+        const bookingList = (bookingData?.dataSet?.data || []).map(item => ({
+          date: (item.bookingDate || "").split("T")[0],
           invoiceNo: item.invoiceNo,
           customerName: item.customerName || "",
+          category: "Booking",
+          subCategory: "Advance",
+          cash: Number(item.bookingCashAmount || 0),
+          rbl: Number(item.rblRazorPay || 0),
+          bank: Number(item.bookingBankAmount || 0),
+          upi: Number(item.bookingUPIAmount || 0),
           locCode: item.locCode || locCode,
-          cash, rbl, bank, upi,
-        };
+        }));
 
-        // Returnable Income (Security received on RentOut)
-        if (security > 0 || item.securityAmount) {
-          returnableList.push({
+        // RentOut -> Split into Income (Balance Payable) and Returnable Income (Security)
+        const rentoutIncomeList = [];
+        const returnableList = [];
+
+        (rentoutData?.dataSet?.data || []).forEach(item => {
+          const security = Number(item.securityAmount || 0);
+          const advance = Number(item.advanceAmount || 0);
+          const balancePayable = Number(item.invoiceAmount || 0) - advance;
+          const cash = Number(item.rentoutCashAmount || 0);
+          const rbl = Number(item.rblRazorPay || 0);
+          const bank = Number(item.rentoutBankAmount || 0);
+          const upi = Number(item.rentoutUPIAmount || 0);
+          const base = {
+            date: (item.rentOutDate || "").split("T")[0],
+            invoiceNo: item.invoiceNo,
+            customerName: item.customerName || "",
+            locCode: item.locCode || locCode,
+            cash, rbl, bank, upi,
+          };
+
+          // Returnable Income (Security received on RentOut)
+          if (security > 0 || item.securityAmount) {
+            returnableList.push({
+              ...base,
+              category: "Returnable Income",
+              subCategory: "Returnable Income",
+              amount: security,
+              cash: security,
+            });
+          }
+
+          // Actual non-returnable Income (Balance Payable)
+          rentoutIncomeList.push({
             ...base,
-            category: "Returnable Income",
-            subCategory: "Returnable Income",
-            amount: security,
-            cash: security,
+            category: "RentOut",
+            subCategory: "Balance Payable",
+            amount: balancePayable,
+            cash: balancePayable,
           });
-        }
-
-        // Actual non-returnable Income (Balance Payable)
-        rentoutIncomeList.push({
-          ...base,
-          category: "RentOut",
-          subCategory: "Balance Payable",
-          amount: balancePayable,
-          cash: balancePayable,
         });
-      });
 
-      // Return -> Security Refund
-      const returnList = (returnData?.dataSet?.data || []).map(item => {
-        const rbl = -Math.abs(Number(item.rblRazorPay || 0));
+        // Return -> Security Refund
+        const returnList = (returnData?.dataSet?.data || []).map(item => {
+          const rbl = -Math.abs(Number(item.rblRazorPay || 0));
+          return {
+            date: (item.returnedDate || item.returnDate || "").split("T")[0],
+            invoiceNo: item.invoiceNo,
+            customerName: item.customerName || "",
+            category: "Security Refund",
+            subCategory: "Security Refund",
+            cash: -Math.abs(Number(item.returnCashAmount || 0)),
+            rbl,
+            bank: rbl !== 0 ? 0 : -Math.abs(Number(item.returnBankAmount || 0)),
+            upi: rbl !== 0 ? 0 : -Math.abs(Number(item.returnUPIAmount || 0)),
+            locCode: item.locCode || locCode,
+          };
+        });
+
+        // Cancel -> Expense
+        const cancelList = (cancelData?.dataSet?.data || []).map(item => {
+          const rbl = -Math.abs(Number(item.rblRazorPay || 0));
+          return {
+            date: (item.cancelDate || "").split("T")[0],
+            invoiceNo: item.invoiceNo,
+            customerName: item.customerName || "",
+            category: "Cancel",
+            subCategory: "Cancellation Refund",
+            cash: -Math.abs(Number(item.deleteCashAmount || 0)),
+            rbl,
+            bank: rbl !== 0 ? 0 : -Math.abs(Number(item.deleteBankAmount || 0)),
+            upi: rbl !== 0 ? 0 : -Math.abs(Number(item.deleteUPIAmount || 0)),
+            locCode: item.locCode || locCode,
+          };
+        });
+
+        // MongoDB income / expense / cash to bank / bank to cash
+        const mongoTxns = Array.isArray(mongoJson) ? mongoJson : (mongoJson.data || []);
+        const mongoIncome = [];
+        const mongoExpense = [];
+        const mongoCashToBank = [];
+        const mongoBankToCash = [];
+        const mongoHoldedSecurity = [];
+
+        mongoTxns.forEach(t => {
+          const tp = (t.type || "").toLowerCase();
+          const sub = (t.subCategory || "").toLowerCase().trim();
+          const cat = (t.category || "").toLowerCase().trim();
+          const inv = (t.invoiceNo || "").toUpperCase();
+          const isShoeOrShirtSale = sub === "shoe sales" || sub === "shirt sales" || sub === "mixed sales"
+            || cat === "shoe sales" || cat === "shirt sales" || cat === "mixed sales";
+          const isSalesReturn = sub === "shoe sales return" || sub === "shirt sales return" || sub === "mixed sales return"
+            || cat === "shoe sales return" || cat === "shirt sales return" || cat === "mixed sales return";
+          const isReturnInvoice = inv.startsWith("RTN-") || inv.startsWith("RET-");
+
+          const rmk = (t.remark || t.remarks || "").toUpperCase();
+          const expType = (t.expenseType || "").toLowerCase().trim();
+          const isDirectOrIndirect = expType === "direct" || expType === "indirect" ||
+            rmk.includes("[DIRECT") || rmk.includes("[INDIRECT") ||
+            tp === "direct" || tp === "indirect" || tp === "direct expense" || tp === "indirect expense";
+
+          const isBankToCash = cat === "bank to cash" || sub === "bank to cash" || cat.includes("bank to cash") || sub.includes("bank to cash") || cat.includes("cash to branch") || sub.includes("cash to branch");
+          const isCashToBank = !isBankToCash && (cat === "bulk amount transfer" || cat === "cash to bank" || sub === "bulk amount transfer" || sub === "cash to bank" || tp === "money transfer");
+
+          const isExpenseCategory = tp === "expense" || isDirectOrIndirect || EXPENSE_CATEGORIES.has(cat);
+          const isActualExpense = isExpenseCategory || isReturnInvoice;
+
+          // Skip non-expense and non-shoe/shirt sales that have INV- or RTN- prefix
+          if (!isActualExpense && !isShoeOrShirtSale && !isSalesReturn && !isReturnInvoice && (inv.startsWith("INV-") || inv.startsWith("RTN-") || inv.startsWith("RET-"))) return;
+
+          if (isExpenseCategory && t.isAdminLevel && !userCanSeeAdminExpenses) {
+            return; // Skip admin level expenses for non-admins
+          }
+
+          const normalizedCategory = (isShoeOrShirtSale && isActualExpense)
+            ? "Sales Return"
+            : isShoeOrShirtSale
+              ? "Sales"
+              : isSalesReturn
+                ? "Sales Return"
+                : isReturnInvoice
+                  ? "Return Invoice"
+                  : isBankToCash
+                    ? "Bank to Cash"
+                    : isCashToBank
+                      ? "Cash to Bank"
+                      : (t.category || "Uncategorized");
+
+          let normalizedSubCategory = (isShoeOrShirtSale && isActualExpense)
+            ? ((sub === "shoe sales" || cat === "shoe sales") ? "Shoe Sales Return"
+              : (sub === "shirt sales" || cat === "shirt sales") ? "Shirt Sales Return"
+                : "Mixed Sales Return")
+            : isShoeOrShirtSale
+              ? (t.subCategory || t.category || "Sales")
+              : isSalesReturn
+                ? (t.subCategory || t.category || "Sales Return")
+                : isReturnInvoice
+                  ? (t.subCategory || "Sales Return")
+                  : isBankToCash
+                    ? "Bank to Cash"
+                    : isCashToBank
+                      ? "Cash to Bank"
+                      : (t.subCategory || t.category || "");
+
+          const originalSubCategory = normalizedSubCategory;
+
+          if (isExpenseCategory && userCanSeeAdminExpenses && !isReturnInvoice) {
+            normalizedSubCategory = t.isAdminLevel ? "Admin Entry" : "Store Entry";
+          }
+
+          const row = {
+            date: (t.date || "").split("T")[0],
+            invoiceNo: t.invoiceNo || t.locCode || "",
+            customerName: t.customerName || "",
+            category: normalizedCategory,
+            subCategory: normalizedSubCategory,
+            originalSubCategory: originalSubCategory,
+            remark: t.remark || t.remarks || "",
+            cash: Number(t.cash || 0),
+            rbl: Number(t.rbl || t.rblRazorPay || 0),
+            bank: Number(t.bank || 0),
+            upi: Number(t.upi || 0),
+            locCode: t.locCode || locCode,
+            _id: t._id,
+          };
+
+          if (isBankToCash) {
+            mongoBankToCash.push(row);
+          } else if (isCashToBank) {
+            mongoCashToBank.push(row);
+          } else if (cat.includes("security refund") || sub.includes("security refund") || (tp === "return" && !isSalesReturn && !isReturnInvoice)) {
+            row.category = "Security Refund";
+            row.subCategory = "Security Refund";
+            mongoHoldedSecurity.push(row);
+          } else if (isReturnInvoice || tp === "return" || isSalesReturn) {
+            mongoExpense.push(row);
+          } else if (tp === "income") {
+            mongoIncome.push(row);
+          } else if (isExpenseCategory) {
+            mongoExpense.push(row);
+          }
+        });
+
         return {
-          date: (item.returnedDate || item.returnDate || "").split("T")[0],
-          invoiceNo: item.invoiceNo,
-          customerName: item.customerName || "",
-          category: "Security Refund",
-          subCategory: "Security Refund",
-          cash: -Math.abs(Number(item.returnCashAmount || 0)),
-          rbl,
-          bank: rbl !== 0 ? 0 : -Math.abs(Number(item.returnBankAmount || 0)),
-          upi: rbl !== 0 ? 0 : -Math.abs(Number(item.returnUPIAmount || 0)),
-          locCode: item.locCode || locCode,
+          income: [...bookingList, ...rentoutIncomeList, ...mongoIncome],
+          returnable: returnableList,
+          expense: [...cancelList, ...mongoExpense],
+          holded: [...returnList, ...mongoHoldedSecurity],
+          cashToBank: mongoCashToBank,
+          bankToCash: mongoBankToCash,
         };
-      });
+      };
 
-      // Cancel -> Expense
-      const cancelList = (cancelData?.dataSet?.data || []).map(item => {
-        const rbl = -Math.abs(Number(item.rblRazorPay || 0));
-        return {
-          date: (item.cancelDate || "").split("T")[0],
-          invoiceNo: item.invoiceNo,
-          customerName: item.customerName || "",
-          category: "Cancel",
-          subCategory: "Cancellation Refund",
-          cash: -Math.abs(Number(item.deleteCashAmount || 0)),
-          rbl,
-          bank: rbl !== 0 ? 0 : -Math.abs(Number(item.deleteBankAmount || 0)),
-          upi: rbl !== 0 ? 0 : -Math.abs(Number(item.deleteUPIAmount || 0)),
-          locCode: item.locCode || locCode,
-        };
-      });
+      const main = await loadRows(fromDate, toDate);
 
-      // MongoDB income / expense / cash to bank / bank to cash
-      const mongoTxns = Array.isArray(mongoJson) ? mongoJson : (mongoJson.data || []);
-      const mongoIncome = [];
-      const mongoExpense = [];
-      const mongoCashToBank = [];
-      const mongoBankToCash = [];
-      const mongoHoldedSecurity = [];
-
-      mongoTxns.forEach(t => {
-        const tp = (t.type || "").toLowerCase();
-        const sub = (t.subCategory || "").toLowerCase().trim();
-        const cat = (t.category || "").toLowerCase().trim();
-        const inv = (t.invoiceNo || "").toUpperCase();
-        const isShoeOrShirtSale = sub === "shoe sales" || sub === "shirt sales" || sub === "mixed sales"
-          || cat === "shoe sales" || cat === "shirt sales" || cat === "mixed sales";
-        const isSalesReturn = sub === "shoe sales return" || sub === "shirt sales return" || sub === "mixed sales return"
-          || cat === "shoe sales return" || cat === "shirt sales return" || cat === "mixed sales return";
-        const isReturnInvoice = inv.startsWith("RTN-") || inv.startsWith("RET-");
-
-        const rmk = (t.remark || t.remarks || "").toUpperCase();
-        const expType = (t.expenseType || "").toLowerCase().trim();
-        const isDirectOrIndirect = expType === "direct" || expType === "indirect" ||
-          rmk.includes("[DIRECT") || rmk.includes("[INDIRECT") ||
-          tp === "direct" || tp === "indirect" || tp === "direct expense" || tp === "indirect expense";
-
-        const isBankToCash = cat === "bank to cash" || sub === "bank to cash" || cat.includes("bank to cash") || sub.includes("bank to cash") || cat.includes("cash to branch") || sub.includes("cash to branch");
-        const isCashToBank = !isBankToCash && (cat === "bulk amount transfer" || cat === "cash to bank" || sub === "bulk amount transfer" || sub === "cash to bank" || tp === "money transfer");
-
-        const isExpenseCategory = tp === "expense" || isDirectOrIndirect || EXPENSE_CATEGORIES.has(cat);
-        const isActualExpense = isExpenseCategory || isReturnInvoice;
-
-        // Skip non-expense and non-shoe/shirt sales that have INV- or RTN- prefix
-        if (!isActualExpense && !isShoeOrShirtSale && !isSalesReturn && !isReturnInvoice && (inv.startsWith("INV-") || inv.startsWith("RTN-") || inv.startsWith("RET-"))) return;
-
-        if (isExpenseCategory && t.isAdminLevel && !userCanSeeAdminExpenses) {
-          return; // Skip admin level expenses for non-admins
-        }
-
-        const normalizedCategory = (isShoeOrShirtSale && isActualExpense)
-          ? "Sales Return"
-          : isShoeOrShirtSale
-            ? "Sales"
-            : isSalesReturn
-              ? "Sales Return"
-              : isReturnInvoice
-                ? "Return Invoice"
-                : isBankToCash
-                  ? "Bank to Cash"
-                  : isCashToBank
-                    ? "Cash to Bank"
-                    : (t.category || "Uncategorized");
-
-        let normalizedSubCategory = (isShoeOrShirtSale && isActualExpense)
-          ? ((sub === "shoe sales" || cat === "shoe sales") ? "Shoe Sales Return"
-            : (sub === "shirt sales" || cat === "shirt sales") ? "Shirt Sales Return"
-              : "Mixed Sales Return")
-          : isShoeOrShirtSale
-            ? (t.subCategory || t.category || "Sales")
-            : isSalesReturn
-              ? (t.subCategory || t.category || "Sales Return")
-              : isReturnInvoice
-                ? (t.subCategory || "Sales Return")
-                : isBankToCash
-                  ? "Bank to Cash"
-                  : isCashToBank
-                    ? "Cash to Bank"
-                    : (t.subCategory || t.category || "");
-
-        const originalSubCategory = normalizedSubCategory;
-
-        if (isExpenseCategory && userCanSeeAdminExpenses && !isReturnInvoice) {
-          normalizedSubCategory = t.isAdminLevel ? "Admin Entry" : "Store Entry";
-        }
-
-        const row = {
-          date: (t.date || "").split("T")[0],
-          invoiceNo: t.invoiceNo || t.locCode || "",
-          customerName: t.customerName || "",
-          category: normalizedCategory,
-          subCategory: normalizedSubCategory,
-          originalSubCategory: originalSubCategory,
-          remark: t.remark || t.remarks || "",
-          cash: Number(t.cash || 0),
-          rbl: Number(t.rbl || t.rblRazorPay || 0),
-          bank: Number(t.bank || 0),
-          upi: Number(t.upi || 0),
-          locCode: t.locCode || locCode,
-          _id: t._id,
-        };
-
-        if (isBankToCash) {
-          mongoBankToCash.push(row);
-        } else if (isCashToBank) {
-          mongoCashToBank.push(row);
-        } else if (cat.includes("security refund") || sub.includes("security refund") || (tp === "return" && !isSalesReturn && !isReturnInvoice)) {
-          row.category = "Security Refund";
-          row.subCategory = "Security Refund";
-          mongoHoldedSecurity.push(row);
-        } else if (isReturnInvoice || tp === "return" || isSalesReturn) {
-          mongoExpense.push(row);
-        } else if (tp === "income") {
-          mongoIncome.push(row);
-        } else if (isExpenseCategory) {
-          mongoExpense.push(row);
-        }
-      });
-
-      setIncomeRows([...bookingList, ...rentoutIncomeList, ...mongoIncome]);
-      setReturnableIncomeRows(returnableList);
-      setExpenseRows([...cancelList, ...mongoExpense]);
-      setHoldedSecurityRefundRows([...returnList, ...mongoHoldedSecurity]);
-      setCashToBankRows(mongoCashToBank);
-      setBankToCashRows(mongoBankToCash);
+      setIncomeRows(main.income);
+      setReturnableIncomeRows(main.returnable);
+      setExpenseRows(main.expense);
+      setHoldedSecurityRefundRows(main.holded);
+      setCashToBankRows(main.cashToBank);
+      setBankToCashRows(main.bankToCash);
+      setOpeningBalances(await openingPromise);
+      setOpeningDate(openingDay);
     } catch (e) {
       console.error(e);
     } finally {
       setLoading(false);
     }
-  }, [fromDate, toDate, locCode]);
+  }, [fromDate, toDate, selectedStores]);
 
   // Group: category -> subCategory -> { transactions, totals }
   const buildGrouped = (rows) => {
@@ -701,7 +875,26 @@ export default function IncomeExpenseReport() {
   };
 
   const showBranch = canSelectStore;
-  const colCount = showBranch ? 10 : 9;
+  const colCount = showBranch ? 11 : 10;
+
+  // "Bank + UPI" column: the Card (bank) and UPI amounts added together
+  const bankUpi = (o) => (Number(o?.bank) || 0) + (Number(o?.upi) || 0);
+
+  // Per-store lines when the Opening Balance row is expanded: every fetched
+  // store, ones with a balance first (then in list order)
+  const hasOpening = (o) => o.cash !== 0 || o.rbl !== 0 || o.bank !== 0 || o.upi !== 0;
+  const openingByStore = [...openingBalances]
+    .sort((a, b) => Number(hasOpening(b)) - Number(hasOpening(a)));
+
+  // Opening balance of the fetched stores (one store: its own; several / all: the sum)
+  const openingTotals = openingBalances.reduce(
+    (s, o) => ({ cash: s.cash + o.cash, rbl: s.rbl + o.rbl, bank: s.bank + o.bank, upi: s.upi + o.upi }),
+    { cash: 0, rbl: 0, bank: 0, upi: 0 }
+  );
+  const openingTotal = openingTotals.cash + openingTotals.rbl + openingTotals.bank + openingTotals.upi;
+  const openingDateLabel = openingDate
+    ? new Date(`${openingDate}T00:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
+    : "";
 
   // CSV Export Data
   const csvData = useMemo(() => {
@@ -877,8 +1070,9 @@ export default function IncomeExpenseReport() {
           <div style="font-size: 10px; color: #64748b; border-top: 1px solid #f1f5f9; padding-top: 6px;">
             <div>Cash: <strong>${fmt(incTotals.cash)}</strong></div>
             <div>Razorpay: <strong>${fmt(incTotals.rbl)}</strong></div>
-            <div>Card/Bank: <strong>${fmt(incTotals.bank)}</strong></div>
+            <div>Card: <strong>${fmt(incTotals.bank)}</strong></div>
             <div>UPI: <strong>${fmt(incTotals.upi)}</strong></div>
+            <div>Bank + UPI: <strong>${fmt(bankUpi(incTotals))}</strong></div>
           </div>
         </div>
 
@@ -896,8 +1090,9 @@ export default function IncomeExpenseReport() {
           <div style="font-size: 10px; color: #64748b; border-top: 1px solid #f1f5f9; padding-top: 6px;">
             <div>Cash: <strong>${fmt(Math.abs(expTotals.cash))}</strong></div>
             <div>Razorpay: <strong>${fmt(Math.abs(expTotals.rbl))}</strong></div>
-            <div>Card/Bank: <strong>${fmt(Math.abs(expTotals.bank))}</strong></div>
+            <div>Card: <strong>${fmt(Math.abs(expTotals.bank))}</strong></div>
             <div>UPI: <strong>${fmt(Math.abs(expTotals.upi))}</strong></div>
+            <div>Bank + UPI: <strong>${fmt(Math.abs(bankUpi(expTotals)))}</strong></div>
           </div>
         </div>
 
@@ -909,8 +1104,9 @@ export default function IncomeExpenseReport() {
           <div style="font-size: 10px; color: #64748b; border-top: 1px solid #f1f5f9; padding-top: 6px;">
             <div>Cash: <strong>${fmt(topNetCash)}</strong></div>
             <div>Razorpay: <strong>${fmt(topNetRbl)}</strong></div>
-            <div>Card/Bank: <strong>${fmt(topNetBank)}</strong></div>
+            <div>Card: <strong>${fmt(topNetBank)}</strong></div>
             <div>UPI: <strong>${fmt(topNetUpi)}</strong></div>
+            <div>Bank + UPI: <strong>${fmt(topNetBank + topNetUpi)}</strong></div>
           </div>
         </div>
       </div>
@@ -942,7 +1138,7 @@ export default function IncomeExpenseReport() {
       <body>
         <div class="header">
           <h1>Income &amp; Expenses Report</h1>
-          <p>Period: ${fromDate} to ${toDate} | Filter Store: ${selectedStore === "all" ? "All Stores & Departments" : getBranchName(selectedStore)} | Categories: ${filterCategories.length === 0 ? "All" : filterCategories.join(", ")}</p>
+          <p>Period: ${fromDate} to ${toDate} | Filter Store: ${getStoreFilterText()} | Categories: ${filterCategories.length === 0 ? "All" : filterCategories.join(", ")}</p>
         </div>
         ${summaryCardsHtml}
         ${tableHtml}
@@ -1058,6 +1254,9 @@ export default function IncomeExpenseReport() {
         <td className="px-4 py-2.5 text-right text-gray-600 font-mono italic">
           {!isRentOutOrReturnable && t.upi !== 0 ? fmt(Math.abs(t.upi)) : "-"}
         </td>
+        <td className="px-4 py-2.5 text-right text-gray-600 font-mono italic">
+          {!isRentOutOrReturnable && bankUpi(t) !== 0 ? fmt(Math.abs(bankUpi(t))) : "-"}
+        </td>
         <td className="px-4 py-2.5 text-right text-gray-800 font-mono font-bold italic">
           {isRentOutOrReturnable ? fmt(Math.abs(tCash)) : fmt(Math.abs(tTotal))}
         </td>
@@ -1146,6 +1345,7 @@ export default function IncomeExpenseReport() {
             <td className={`px-4 py-3 text-right text-xs font-semibold ${textColor}`}>{g.cash !== 0 ? signStr(g.cash) : "-"}</td>
             <td className={`px-4 py-3 text-right text-xs font-semibold ${textColor}`}>{g.bank !== 0 ? signStr(g.bank) : "-"}</td>
             <td className={`px-4 py-3 text-right text-xs font-semibold ${textColor}`}>{g.upi !== 0 ? signStr(g.upi) : "-"}</td>
+            <td className={`px-4 py-3 text-right text-xs font-semibold ${textColor}`}>{bankUpi(g) !== 0 ? signStr(bankUpi(g)) : "-"}</td>
             <td className={`px-4 py-3 text-right text-sm font-bold ${totalTextColor}`}>
               {fmt(Math.abs(catTotal))}
             </td>
@@ -1179,6 +1379,7 @@ export default function IncomeExpenseReport() {
                         <td className="px-4 py-2.5 text-right text-xs font-medium text-gray-600">{sg.cash !== 0 ? signStr(sg.cash) : "-"}</td>
                         <td className="px-4 py-2.5 text-right text-xs font-medium text-gray-600">{sg.bank !== 0 ? signStr(sg.bank) : "-"}</td>
                         <td className="px-4 py-2.5 text-right text-xs font-medium text-gray-600">{sg.upi !== 0 ? signStr(sg.upi) : "-"}</td>
+                        <td className="px-4 py-2.5 text-right text-xs font-medium text-gray-600">{bankUpi(sg) !== 0 ? signStr(bankUpi(sg)) : "-"}</td>
                         <td className="px-4 py-2.5 text-right text-xs font-bold text-gray-700">{fmt(Math.abs(subTotal))}</td>
                         <td className="px-4 py-2.5"></td>
                       </tr>
@@ -1208,6 +1409,7 @@ export default function IncomeExpenseReport() {
                                   <td className="px-4 py-2 text-right text-xs font-medium text-slate-700">{bg.cash !== 0 ? signStr(bg.cash) : "-"}</td>
                                   <td className="px-4 py-2 text-right text-xs font-medium text-slate-700">{bg.bank !== 0 ? signStr(bg.bank) : "-"}</td>
                                   <td className="px-4 py-2 text-right text-xs font-medium text-slate-700">{bg.upi !== 0 ? signStr(bg.upi) : "-"}</td>
+                                  <td className="px-4 py-2 text-right text-xs font-medium text-slate-700">{bankUpi(bg) !== 0 ? signStr(bankUpi(bg)) : "-"}</td>
                                   <td className="px-4 py-2 text-right text-xs font-bold text-indigo-950">{fmt(Math.abs(bg.total))}</td>
                                   <td className="px-4 py-2"></td>
                                 </tr>
@@ -1250,6 +1452,7 @@ export default function IncomeExpenseReport() {
                           <td className="px-4 py-2.5 text-right text-xs font-medium text-gray-700">{bg.cash !== 0 ? signStr(bg.cash) : "-"}</td>
                           <td className="px-4 py-2.5 text-right text-xs font-medium text-gray-700">{bg.bank !== 0 ? signStr(bg.bank) : "-"}</td>
                           <td className="px-4 py-2.5 text-right text-xs font-medium text-gray-700">{bg.upi !== 0 ? signStr(bg.upi) : "-"}</td>
+                          <td className="px-4 py-2.5 text-right text-xs font-medium text-gray-700">{bankUpi(bg) !== 0 ? signStr(bankUpi(bg)) : "-"}</td>
                           <td className="px-4 py-2.5 text-right text-xs font-bold text-gray-900">{fmt(Math.abs(bg.total))}</td>
                           <td className="px-4 py-2.5"></td>
                         </tr>
@@ -1340,9 +1543,12 @@ export default function IncomeExpenseReport() {
               <button
                 type="button"
                 onClick={() => setShowCategoryDropdown(!showCategoryDropdown)}
-                className="w-full h-[38px] bg-white border-2 border-gray-600 rounded-lg px-3 text-xs font-medium text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 transition-all shadow-sm cursor-pointer text-left"
+                className={filterButtonClass}
               >
-                {filterCategories.length === 0 ? "All Categories" : `${filterCategories.length} selected`}
+                <span className="truncate">
+                  {filterCategories.length === 0 ? "All Categories" : `${filterCategories.length} selected`}
+                </span>
+                <ChevronDown size={14} className={`shrink-0 text-gray-500 transition-transform ${showCategoryDropdown ? "rotate-180" : ""}`} />
               </button>
 
               {/* Dropdown Menu */}
@@ -1369,44 +1575,86 @@ export default function IncomeExpenseReport() {
               )}
             </div>
 
-            {/* Store & Department Combined Dropdown */}
+            {/* Store & Department Multi-Select (none ticked = all) */}
             {canSelectStore && (
-              <div className="flex-1 min-w-[200px]">
+              <div className="flex-1 min-w-[200px] relative" id="store-dropdown-container">
                 <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wider mb-1">
                   Store / Department
                 </label>
-                <select
-                  value={selectedStore}
-                  onChange={(e) => setSelectedStore(e.target.value)}
-                  className="w-full h-[38px] bg-white border border-gray-300 rounded-lg px-3 text-xs font-medium text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 transition-all shadow-sm cursor-pointer"
+                <button
+                  type="button"
+                  onClick={() => setShowStoreDropdown(!showStoreDropdown)}
+                  title={selectedStores.length > 1 ? selectedStores.map(storeName).join(", ") : undefined}
+                  className={filterButtonClass}
                 >
-                  <option value="all">All (Stores &amp; Departments)</option>
-                  <option value="all_stores">{isClusterManager ? "All My Stores" : "All Stores"}</option>
-                  {(isAdmin || isSuperAdmin || isFinancialHead) && (
-                    <option value="all_depts">All Departments</option>
-                  )}
+                  <span className="truncate">{getStoreSelectionLabel()}</span>
+                  <ChevronDown size={14} className={`shrink-0 text-gray-500 transition-transform ${showStoreDropdown ? "rotate-180" : ""}`} />
+                </button>
 
-                  <optgroup label="Stores">
-                    {(isClusterManager
-                      ? STORE_LIST.filter((s) => clusterAllowedLocCodes.includes(s.locCode) && !DEPT_LOC_CODES.includes(s.locCode))
-                      : STORE_LIST.filter((s) => !DEPT_LOC_CODES.includes(s.locCode))
-                    ).map((s) => (
-                      <option key={s.locCode} value={s.locCode}>
-                        {s.locName}
-                      </option>
+                {showStoreDropdown && (
+                  <div className="absolute top-full left-0 right-0 mt-1 bg-white border border-gray-300 rounded-lg shadow-lg z-50 max-h-[340px] overflow-y-auto min-w-[220px]">
+                    {/* All */}
+                    <label className="flex items-center gap-2 px-3 py-2 hover:bg-gray-50 cursor-pointer border-b border-gray-200">
+                      <input
+                        type="checkbox"
+                        checked={selectedStores.length === 0}
+                        onChange={() => setSelectedStores([])}
+                        className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer"
+                      />
+                      <span className="text-xs font-semibold text-gray-800">{allChoiceLabel}</span>
+                    </label>
+
+                    {/* Stores */}
+                    <label className="flex items-center gap-2 px-3 py-2 bg-gray-50 hover:bg-gray-100 cursor-pointer border-b border-gray-100">
+                      <input
+                        type="checkbox"
+                        checked={hasAllCodes(storeOptionCodes)}
+                        onChange={() => toggleStoreGroup(storeOptionCodes)}
+                        className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer"
+                      />
+                      <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">
+                        {isClusterManager ? "My Stores" : "All Stores"}
+                      </span>
+                    </label>
+                    {storeOptions.map((s) => (
+                      <label key={s.locCode} className="flex items-center gap-2 pl-6 pr-3 py-2 hover:bg-gray-50 cursor-pointer border-b border-gray-100">
+                        <input
+                          type="checkbox"
+                          checked={selectedStores.includes(s.locCode)}
+                          onChange={() => toggleStoreCode(s.locCode)}
+                          className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer"
+                        />
+                        <span className="text-xs text-gray-700">{s.locName}</span>
+                      </label>
                     ))}
-                  </optgroup>
 
-                  {(isAdmin || isSuperAdmin || isFinancialHead) && (
-                    <optgroup label="Departments">
-                      {STORE_LIST.filter((s) => DEPT_LOC_CODES.includes(s.locCode)).map((s) => (
-                        <option key={s.locCode} value={s.locCode}>
-                          {s.locName}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                </select>
+                    {/* Departments */}
+                    {deptOptions.length > 0 && (
+                      <>
+                        <label className="flex items-center gap-2 px-3 py-2 bg-gray-50 hover:bg-gray-100 cursor-pointer border-b border-gray-100">
+                          <input
+                            type="checkbox"
+                            checked={hasAllCodes(deptOptionCodes)}
+                            onChange={() => toggleStoreGroup(deptOptionCodes)}
+                            className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer"
+                          />
+                          <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">All Departments</span>
+                        </label>
+                        {deptOptions.map((s) => (
+                          <label key={s.locCode} className="flex items-center gap-2 pl-6 pr-3 py-2 hover:bg-gray-50 cursor-pointer border-b border-gray-100 last:border-0">
+                            <input
+                              type="checkbox"
+                              checked={selectedStores.includes(s.locCode)}
+                              onChange={() => toggleStoreCode(s.locCode)}
+                              className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer"
+                            />
+                            <span className="text-xs text-gray-700">{s.locName}</span>
+                          </label>
+                        ))}
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1418,13 +1666,14 @@ export default function IncomeExpenseReport() {
                   setFromDate(firstOfMonth());
                   setToDate(today());
                   setFilterCategories([]);
-                  setSelectedStore("all");
+                  setSelectedStores([]);
                   setIncomeRows([]);
                   setReturnableIncomeRows([]);
                   setExpenseRows([]);
                   setHoldedSecurityRefundRows([]);
                   setCashToBankRows([]);
                   setBankToCashRows([]);
+                  setOpeningBalances([]);
                   setExpanded({});
                   setHasSearched(false);
                 }}
@@ -1500,12 +1749,16 @@ export default function IncomeExpenseReport() {
                     <strong className="text-gray-800">{fmt(incTotals.rbl)}</strong>
                   </div>
                   <div className="flex justify-between text-[13px] text-gray-500">
-                    <span>Card/Bank :</span>
+                    <span>Card :</span>
                     <strong className="text-gray-800">{fmt(incTotals.bank)}</strong>
                   </div>
                   <div className="flex justify-between text-[13px] text-gray-500">
                     <span>UPI :</span>
                     <strong className="text-gray-800">{fmt(incTotals.upi)}</strong>
+                  </div>
+                  <div className="flex justify-between text-[13px] text-gray-500">
+                    <span>Bank + UPI :</span>
+                    <strong className="text-gray-800">{fmt(bankUpi(incTotals))}</strong>
                   </div>
                 </div>
               </div>
@@ -1549,12 +1802,16 @@ export default function IncomeExpenseReport() {
                     <strong className="text-gray-800">{fmt(Math.abs(expTotals.rbl))}</strong>
                   </div>
                   <div className="flex justify-between text-[13px] text-gray-500">
-                    <span>Card/Bank :</span>
+                    <span>Card :</span>
                     <strong className="text-gray-800">{fmt(Math.abs(expTotals.bank))}</strong>
                   </div>
                   <div className="flex justify-between text-[13px] text-gray-500">
                     <span>UPI :</span>
                     <strong className="text-gray-800">{fmt(Math.abs(expTotals.upi))}</strong>
+                  </div>
+                  <div className="flex justify-between text-[13px] text-gray-500">
+                    <span>Bank + UPI :</span>
+                    <strong className="text-gray-800">{fmt(Math.abs(bankUpi(expTotals)))}</strong>
                   </div>
                 </div>
               </div>
@@ -1584,12 +1841,16 @@ export default function IncomeExpenseReport() {
                     <strong className="text-gray-800">{fmt(topNetRbl)}</strong>
                   </div>
                   <div className="flex justify-between text-[13px] text-gray-500">
-                    <span>Card/Bank :</span>
+                    <span>Card :</span>
                     <strong className="text-gray-800">{fmt(topNetBank)}</strong>
                   </div>
                   <div className="flex justify-between text-[13px] text-gray-500">
                     <span>UPI :</span>
                     <strong className="text-gray-800">{fmt(topNetUpi)}</strong>
+                  </div>
+                  <div className="flex justify-between text-[13px] text-gray-500">
+                    <span>Bank + UPI :</span>
+                    <strong className="text-gray-800">{fmt(topNetBank + topNetUpi)}</strong>
                   </div>
                 </div>
               </div>
@@ -1613,8 +1874,9 @@ export default function IncomeExpenseReport() {
                   {showBranch && <th className="px-4 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-gray-700">BRANCH</th>}
                   <th className="px-4 py-3 text-right text-[10px] font-bold uppercase tracking-wider text-gray-700">RAZORPAY</th>
                   <th className="px-4 py-3 text-right text-[10px] font-bold uppercase tracking-wider text-gray-700">CASH</th>
-                  <th className="px-4 py-3 text-right text-[10px] font-bold uppercase tracking-wider text-gray-700">CARD/ BANK</th>
+                  <th className="px-4 py-3 text-right text-[10px] font-bold uppercase tracking-wider text-gray-700">CARD</th>
                   <th className="px-4 py-3 text-right text-[10px] font-bold uppercase tracking-wider text-gray-700">UPI</th>
+                  <th className="px-4 py-3 text-right text-[10px] font-bold uppercase tracking-wider text-gray-700 whitespace-nowrap">BANK + UPI</th>
                   <th className="px-4 py-3 text-right text-[10px] font-bold uppercase tracking-wider text-gray-700">TOTAL</th>
                 </tr>
               </thead>
@@ -1679,6 +1941,71 @@ export default function IncomeExpenseReport() {
                     </tr>
                   </tbody>
 
+                  {/* Opening Balance for the day before From Date (shown, not added to the totals below):
+                      Cash / Razorpay = that day's saved closing (as Day Book / Financial Summary);
+                      Card / UPI = the bank and UPI that came in that day (Day Book's Bank / UPI totals);
+                      Bank + UPI = Card + UPI */}
+                  {(() => {
+                    // Collapsed: the total. Expanded: one line per store under it.
+                    const canExpand = openingByStore.length > 0;
+                    const isOpen = canExpand && !!expanded["OPENING"];
+                    const show = (v) => (v !== 0 ? (v < 0 ? `-${fmt(Math.abs(v))}` : fmt(v)) : "-");
+                    return (
+                      <tbody className="border-b border-gray-100">
+                        <tr
+                          className={`bg-[#eef4ff] text-gray-900 border-t border-[#dbe7ff] ${canExpand ? "cursor-pointer hover:bg-[#e3edff]" : ""}`}
+                          onClick={canExpand ? () => toggleExpand("OPENING") : undefined}
+                          title={`${isOpen ? "Click to hide" : "Click to see"} each store's opening balance. Cash / Razorpay: the saved closing of ${openingDateLabel || "the day before From Date"} (as Day Book / Financial Summary). Card / UPI: the bank and UPI that came in that day (Day Book's Bank / UPI totals). Bank + UPI: Card + UPI. Not included in the totals.`}
+                        >
+                          <td className="px-4 py-3 text-center w-12">
+                            {canExpand && (isOpen
+                              ? <ChevronDown size={16} className="inline-block text-gray-900" />
+                              : <ChevronRight size={16} className="inline-block text-gray-900" />)}
+                          </td>
+                          <td className="px-4 py-3 text-sm" colSpan={showBranch ? 4 : 3}>
+                            <span className="inline-flex items-center gap-2 font-bold">
+                              <Landmark size={14} className="text-blue-600" />
+                              Opening Balance
+                              {openingDateLabel && (
+                                <span className="text-[11px] font-normal text-gray-500">(closing of {openingDateLabel})</span>
+                              )}
+                              {openingByStore.length > 1 && (
+                                <span className="text-[10px] font-normal text-gray-500">({openingByStore.length} stores)</span>
+                              )}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-right text-xs font-semibold">{show(openingTotals.rbl)}</td>
+                          <td className="px-4 py-3 text-right text-xs font-semibold">{show(openingTotals.cash)}</td>
+                          <td className="px-4 py-3 text-right text-xs font-semibold">{show(openingTotals.bank)}</td>
+                          <td className="px-4 py-3 text-right text-xs font-semibold">{show(openingTotals.upi)}</td>
+                          <td className="px-4 py-3 text-right text-xs font-semibold">{show(bankUpi(openingTotals))}</td>
+                          <td className="px-4 py-3 text-right text-sm font-bold">
+                            {openingTotal < 0 ? `-${fmt(Math.abs(openingTotal))}` : fmt(openingTotal)}
+                          </td>
+                          <td className="px-4 py-3"></td>
+                        </tr>
+                        {isOpen && openingByStore.map((o) => (
+                          <tr key={`opening-${o.locCode}`} className="bg-gray-50/70 border-t border-gray-100">
+                            <td className="px-4 py-2.5 w-12"></td>
+                            <td className="px-4 py-2.5 text-xs font-semibold text-gray-800" colSpan={showBranch ? 4 : 3}>
+                              {getBranchName(o.locCode)}
+                              {!o.found && (
+                                <span className="ml-2 text-[10px] font-normal text-gray-400">(no closing saved)</span>
+                              )}
+                            </td>
+                            <td className="px-4 py-2.5 text-right text-xs font-medium text-gray-700">{show(o.rbl)}</td>
+                            <td className="px-4 py-2.5 text-right text-xs font-medium text-gray-700">{show(o.cash)}</td>
+                            <td className="px-4 py-2.5 text-right text-xs font-medium text-gray-700">{show(o.bank)}</td>
+                            <td className="px-4 py-2.5 text-right text-xs font-medium text-gray-700">{show(o.upi)}</td>
+                            <td className="px-4 py-2.5 text-right text-xs font-medium text-gray-700">{show(bankUpi(o))}</td>
+                            <td className="px-4 py-2.5 text-right text-xs font-bold text-gray-900">{show(o.cash + o.rbl + o.bank + o.upi)}</td>
+                            <td className="px-4 py-2.5"></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    );
+                  })()}
+
                   {renderCategoryRows(incomeGrouped, "INCOME", true)}
 
                   <tbody>
@@ -1690,6 +2017,7 @@ export default function IncomeExpenseReport() {
                       <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{incTotals.cash !== 0 ? fmt(Math.abs(incTotals.cash)) : "-"}</td>
                       <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{incTotals.bank !== 0 ? fmt(Math.abs(incTotals.bank)) : "-"}</td>
                       <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{incTotals.upi !== 0 ? fmt(Math.abs(incTotals.upi)) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{bankUpi(incTotals) !== 0 ? fmt(Math.abs(bankUpi(incTotals))) : "-"}</td>
                       <td className="px-4 py-3 text-right text-sm font-bold text-white font-mono">{fmt(Math.abs(incTotal))}</td>
                       <td className="px-4 py-3"></td>
                     </tr>
@@ -1710,6 +2038,7 @@ export default function IncomeExpenseReport() {
                       <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{retAndBankCashTotals.cash !== 0 ? fmt(Math.abs(retAndBankCashTotals.cash)) : "-"}</td>
                       <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{retAndBankCashTotals.bank !== 0 ? fmt(Math.abs(retAndBankCashTotals.bank)) : "-"}</td>
                       <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{retAndBankCashTotals.upi !== 0 ? fmt(Math.abs(retAndBankCashTotals.upi)) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{bankUpi(retAndBankCashTotals) !== 0 ? fmt(Math.abs(bankUpi(retAndBankCashTotals))) : "-"}</td>
                       <td className="px-4 py-3 text-right text-sm font-bold text-white font-mono">{fmt(Math.abs(retAndBankCashTotal))}</td>
                       <td className="px-4 py-3"></td>
                     </tr>
@@ -1721,6 +2050,7 @@ export default function IncomeExpenseReport() {
                       <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{grandTotalIncomeTotals.cash !== 0 ? fmt(Math.abs(grandTotalIncomeTotals.cash)) : "-"}</td>
                       <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{grandTotalIncomeTotals.bank !== 0 ? fmt(Math.abs(grandTotalIncomeTotals.bank)) : "-"}</td>
                       <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{grandTotalIncomeTotals.upi !== 0 ? fmt(Math.abs(grandTotalIncomeTotals.upi)) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{bankUpi(grandTotalIncomeTotals) !== 0 ? fmt(Math.abs(bankUpi(grandTotalIncomeTotals))) : "-"}</td>
                       <td className="px-4 py-3 text-right text-sm font-bold text-white font-mono">{fmt(Math.abs(grandTotalIncome))}</td>
                       <td className="px-4 py-3"></td>
                     </tr>
@@ -1755,6 +2085,7 @@ export default function IncomeExpenseReport() {
                       <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{expTotals.cash !== 0 ? fmt(Math.abs(expTotals.cash)) : "-"}</td>
                       <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{expTotals.bank !== 0 ? fmt(Math.abs(expTotals.bank)) : "-"}</td>
                       <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{expTotals.upi !== 0 ? fmt(Math.abs(expTotals.upi)) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{bankUpi(expTotals) !== 0 ? fmt(Math.abs(bankUpi(expTotals))) : "-"}</td>
                       <td className="px-4 py-3 text-right text-sm font-bold text-white font-mono">{expTotal !== 0 ? fmt(Math.abs(expTotal)) : "-"}</td>
                       <td className="px-4 py-3"></td>
                     </tr>
@@ -1775,6 +2106,7 @@ export default function IncomeExpenseReport() {
                       <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{holdedAndCashBankTotals.cash !== 0 ? fmt(Math.abs(holdedAndCashBankTotals.cash)) : "-"}</td>
                       <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{holdedAndCashBankTotals.bank !== 0 ? fmt(Math.abs(holdedAndCashBankTotals.bank)) : "-"}</td>
                       <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{holdedAndCashBankTotals.upi !== 0 ? fmt(Math.abs(holdedAndCashBankTotals.upi)) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{bankUpi(holdedAndCashBankTotals) !== 0 ? fmt(Math.abs(bankUpi(holdedAndCashBankTotals))) : "-"}</td>
                       <td className="px-4 py-3 text-right text-sm font-bold text-white font-mono">{fmt(Math.abs(holdedAndCashBankTotal))}</td>
                       <td className="px-4 py-3"></td>
                     </tr>
@@ -1786,6 +2118,7 @@ export default function IncomeExpenseReport() {
                       <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{grandTotalExpenseTotals.cash !== 0 ? fmt(Math.abs(grandTotalExpenseTotals.cash)) : "-"}</td>
                       <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{grandTotalExpenseTotals.bank !== 0 ? fmt(Math.abs(grandTotalExpenseTotals.bank)) : "-"}</td>
                       <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{grandTotalExpenseTotals.upi !== 0 ? fmt(Math.abs(grandTotalExpenseTotals.upi)) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{bankUpi(grandTotalExpenseTotals) !== 0 ? fmt(Math.abs(bankUpi(grandTotalExpenseTotals))) : "-"}</td>
                       <td className="px-4 py-3 text-right text-sm font-bold text-white font-mono">{fmt(Math.abs(grandTotalExpense))}</td>
                       <td className="px-4 py-3"></td>
                     </tr>
@@ -1801,6 +2134,7 @@ export default function IncomeExpenseReport() {
                       <td className="px-4 py-3.5 text-right text-xs font-bold text-gray-900 font-mono">{tableNetCash !== 0 ? fmt(tableNetCash) : "-"}</td>
                       <td className="px-4 py-3.5 text-right text-xs font-bold text-gray-900 font-mono">{tableNetBank !== 0 ? fmt(tableNetBank) : "-"}</td>
                       <td className="px-4 py-3.5 text-right text-xs font-bold text-gray-900 font-mono">{tableNetUpi !== 0 ? fmt(tableNetUpi) : "-"}</td>
+                      <td className="px-4 py-3.5 text-right text-xs font-bold text-gray-900 font-mono">{tableNetBank + tableNetUpi !== 0 ? fmt(tableNetBank + tableNetUpi) : "-"}</td>
                       <td className={`px-4 py-3.5 text-right text-base font-black font-mono ${tableNetTotal >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
                         {tableNetTotal >= 0 ? fmt(tableNetTotal) : `-${fmt(Math.abs(tableNetTotal))}`}
                       </td>

@@ -374,6 +374,65 @@ const getCurrentStock = async (itemIdValue, warehouseName, itemName = null, item
   return { success: false, currentQuantity: 0, currentValue: 0, warehouseStocks: [] };
 };
 
+const formatQty = (qty) => String(Math.round(qty * 100) / 100);
+
+// One key per item, so the rows of an adjustment holding the same item can be
+// followed together
+const adjustmentItemKey = (item) => {
+  const itemId = item?.itemId ? String(item.itemId) : "";
+  if (itemId && itemId !== "null" && mongoose.isValidObjectId(itemId)) return `id:${itemId}`;
+  const name = String(item?.itemName || "").toLowerCase().trim();
+  if (item?.itemGroupId) {
+    return `group:${item.itemGroupId}|${name}|${String(item.itemSku || "").toLowerCase().trim()}`;
+  }
+  return `name:${name}`;
+};
+
+// Goes through a quantity adjustment's rows in order, the way they are applied
+// to stock: each item starts from its stock in the warehouse and every row
+// holding it carries on from what the rows above left. `alreadyApplied` is
+// what an applied version of this adjustment already added per item key (it
+// is taken off first). Returns each row's starting quantity (by index) and a
+// message per row that would take its item below zero.
+const walkAdjustmentRows = async (items, warehouse, alreadyApplied = new Map()) => {
+  const left = new Map();
+  const starts = [];
+  const shortages = [];
+  for (const item of items || []) {
+    if (!item?.itemName) {
+      starts.push(0);
+      continue;
+    }
+    const key = adjustmentItemKey(item);
+    if (!left.has(key)) {
+      const stockInfo = await getCurrentStock(
+        item.itemId || null,
+        warehouse,
+        item.itemName,
+        item.itemGroupId || null,
+        item.itemSku || null
+      );
+      left.set(key, (parseFloat(stockInfo.currentQuantity) || 0) - (alreadyApplied.get(key) || 0));
+    }
+    const start = left.get(key);
+    const adjusted = parseFloat(item.quantityAdjusted) || 0;
+    starts.push(start);
+    if (start + adjusted < -1e-9) {
+      shortages.push(
+        `${item.itemName}: takes out ${formatQty(-adjusted)} pcs, only ${formatQty(Math.max(0, start))} left in ${warehouse}`
+      );
+    }
+    left.set(key, start + adjusted);
+  }
+  return { starts, shortages };
+};
+
+const stockShortageResponse = (res, shortages) =>
+  res.status(400).json({
+    message: `Not enough stock:\n${shortages.join("\n")}`,
+    shortages,
+  });
+
 // Create a new inventory adjustment
 export const createInventoryAdjustment = async (req, res) => {
   try {
@@ -469,7 +528,16 @@ export const createInventoryAdjustment = async (req, res) => {
       return res.status(400).json({ message: "At least one item is required" });
     }
 
-    for (const item of adjustmentData.items) {
+    // Refuse to take any item below zero, totalling every row that holds it
+    const isQuantityAdjustment = adjustmentData.adjustmentType === "quantity";
+    const walk = isQuantityAdjustment
+      ? await walkAdjustmentRows(adjustmentData.items, adjustmentData.warehouse)
+      : null;
+    if (walk && walk.shortages.length > 0) {
+      return stockShortageResponse(res, walk.shortages);
+    }
+
+    for (const [index, item] of adjustmentData.items.entries()) {
       if (!item.itemName) continue;
 
       try {
@@ -481,8 +549,13 @@ export const createInventoryAdjustment = async (req, res) => {
           item.itemSku || null
         );
 
-        const currentQuantity = stockInfo.currentQuantity || 0;
-        const currentValue = stockInfo.currentValue || 0;
+        // A row holding an item that a row above already adjusts starts from
+        // what that row left
+        const stockQuantity = stockInfo.currentQuantity || 0;
+        const currentQuantity = walk ? walk.starts[index] : stockQuantity;
+        const currentValue = walk && stockQuantity
+          ? currentQuantity * ((stockInfo.currentValue || 0) / stockQuantity)
+          : stockInfo.currentValue || 0;
 
         let newQuantity = currentQuantity;
         let newValue = currentValue;
@@ -729,6 +802,32 @@ export const updateInventoryAdjustment = async (req, res) => {
     const requesterRole = String(adjustmentData.userRole || "").toLowerCase();
     if (newStatus === "adjusted" && oldStatus !== "adjusted" && requesterRole !== "superadmin") {
       return res.status(403).json({ message: "Only a super admin can approve or convert inventory adjustments" });
+    }
+
+    // Refuse to take any item below zero, totalling every row that holds it.
+    // Checked against today's stock (it may have changed since the adjustment
+    // was made); if this adjustment is already applied, its own change is
+    // taken off first.
+    const checkType = adjustmentData.adjustmentType || existingAdjustment.adjustmentType;
+    if (checkType === "quantity" && (newStatus === "adjusted" || Array.isArray(adjustmentData.items))) {
+      const checkWarehouse = adjustmentData.warehouse || existingAdjustment.warehouse;
+      const sameWarehouse =
+        String(checkWarehouse || "").trim().toLowerCase() === String(existingAdjustment.warehouse || "").trim().toLowerCase();
+      const alreadyApplied = new Map();
+      if (oldStatus === "adjusted" && existingAdjustment.adjustmentType === "quantity" && sameWarehouse) {
+        for (const item of existingAdjustment.items || []) {
+          const key = adjustmentItemKey(item);
+          alreadyApplied.set(key, (alreadyApplied.get(key) || 0) + (parseFloat(item.quantityAdjusted) || 0));
+        }
+      }
+      const { shortages } = await walkAdjustmentRows(
+        adjustmentData.items || existingAdjustment.items,
+        checkWarehouse,
+        alreadyApplied
+      );
+      if (shortages.length > 0) {
+        return stockShortageResponse(res, shortages);
+      }
     }
 
     // Claim the approval atomically: only one request can move a pending adjustment to adjusted

@@ -112,6 +112,7 @@ export const CreatePayment = async (req, res) => {
       upi,
       paymentMethod,
       bankAccount,
+      transferMode,     // Bank payments: "NEFT" | "IMPS" | "RTGS" (optional)
       locCode,
       quantity,
       date,
@@ -190,6 +191,9 @@ export const CreatePayment = async (req, res) => {
       locCode,
       paymentMethod,
       bankAccount: bankAccount || "",
+      transferMode: paymentMethod === "bank" && ["NEFT", "IMPS", "RTGS"].includes(String(transferMode || "").trim().toUpperCase())
+        ? String(transferMode).trim().toUpperCase()
+        : "",
       date,
       invoiceNo: finalInvoice,
       isAdminLevel,

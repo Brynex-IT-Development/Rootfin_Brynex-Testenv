@@ -1,52 +1,58 @@
-import { useEffect, useMemo, useState, useRef } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link, useLocation } from "react-router-dom";
 import {
-    FileText,
-    ChevronDown,
-    ShoppingBag,
-    LineChart,
-    DollarSign,
-    FolderClosed,
-    Notebook,
-    Store,
-    Package,
-    Box,
-    SlidersHorizontal,
+    Archive,
     ArrowLeftRight,
-    List,
-    Layers,
-    ShoppingCart,
+    BookOpen,
+    Box,
+    Boxes,
+    Building2,
+    CalendarCheck,
+    CalendarClock,
+    ChartColumn,
+    ChevronRight,
     ClipboardList,
-    FileText as FileTextIcon,
-    Truck,
-    RotateCcw,
-    ReceiptText,
-    Users,
-    PackageCheck,
-    AlertTriangle,
-    ShoppingBasket,
-    UserPlus,
-    UserCog,
+    FileText,
+    FolderClosed,
+    Gauge,
+    HandCoins,
+    Handshake,
+    House,
+    IndianRupee,
     KeyRound,
-    Menu,
-    ChevronLeft,
-    ArrowDownRight,
-    ArrowUpRight,
-    Wallet
+    Landmark,
+    Layers,
+    LayoutDashboard,
+    List,
+    LockKeyhole,
+    LogOut,
+    NotebookTabs,
+    PackageCheck,
+    PackageOpen,
+    Receipt,
+    ReceiptText,
+    Repeat,
+    RotateCcw,
+    Scale,
+    ShieldCheck,
+    ShoppingBasket,
+    ShoppingCart,
+    SlidersHorizontal,
+    Store,
+    TrendingUp,
+    TriangleAlert,
+    Truck,
+    Undo2,
+    UserCog,
+    UserPlus,
+    Users,
+    Wallet,
 } from "lucide-react";
 import salesInventoryAccessConfig from "../config/salesInventoryAccess.json";
 import baseUrl from "../api/api.js";
-import rootfinLogo from "../assets/rootfin-logo.png";
 
 const API_URL = baseUrl?.baseUrl?.replace(/\/$/, "") || "http://localhost:7000";
-
-const formatLocationName = (name) => {
-    if (!name) return name;
-    let formatted = name.trim();
-    formatted = formatted.replace(/^([A-Z])([A-Z][a-z])/g, '$1 $2');
-    formatted = formatted.replace(/^([A-Z])([a-z])/g, '$1 $2');
-    return formatted;
-};
 
 const fallbackLocations = [
     { "locName": "Warehouse", "locCode": "858" },
@@ -77,8 +83,173 @@ const fallbackLocations = [
     { "locName": "Dappr Squad", "locCode": "555" }
 ];
 
+// ── Layout and timing ────────────────────────────────────────────────────────
+const RAIL_WIDTH = 80;      // px, same as --sidebar-rail-width (index.css)
+const PANEL_GAP = 10;       // px between the rail and a sub-menu / label
+const ROW_HEIGHT = 38;      // px per sub-menu row (36px row + 2px gap)
+const PANEL_CHROME = 64;    // px of sub-menu header, divider and padding
+const CLOSE_DELAY = 160;    // ms before a sub-menu closes after the mouse leaves
+const HOVER_CLICK_GRACE = 350; // ms: a click this soon after a hover-open is the same tap
+
+// Easing for opening and moving (closing uses ease-in)
+const EASE_OUT = "ease-[cubic-bezier(0.16,1,0.3,1)]";
+
+// ── Colours: the app's sidebar palette ───────────────────────────────────────
+const C = {
+    rail: "bg-[#18181b]",
+    surface: "bg-[#18181b]/95",          // sub-menu, labels, user menu
+    border: "border-[#27272a]",
+    avatarWell: "bg-[#27272a] hover:bg-[#3f3f46]",
+    avatar: "bg-gradient-to-tr from-[#a855f7] to-[#ec4899]",
+};
+
+// ── Menu ─────────────────────────────────────────────────────────────────────
+// A single link: { key, label, Icon, to, matches? }
+// A group:       { key, label, Icon, links: [{ to, label, Icon }], prefixes }
+const navLink = (key, label, Icon, to, matches = []) => ({ key, label, Icon, to, matches });
+const navGroup = (key, label, Icon, links, prefixes = []) => ({ key, label, Icon, links, prefixes });
+
+const SALES_LINKS = [
+    { to: "/sales/invoices", label: "Invoices", Icon: FileText },
+    { to: "/sales/returns", label: "Invoice Return", Icon: RotateCcw },
+];
+
+// Item Groups, Inventory Adjustments, Reorder Alerts and Inactive: admin and warehouse users only
+const inventoryLinks = (isAdminOrWarehouse) => [
+    { to: "/shoe-sales/items", label: "Items", Icon: List },
+    ...(isAdminOrWarehouse ? [
+        { to: "/shoe-sales/item-groups", label: "Item Groups", Icon: Layers },
+        { to: "/inventory/adjustments", label: "Inventory Adjustments", Icon: SlidersHorizontal },
+    ] : []),
+    { to: "/inventory/transfer-orders", label: "Transfer Orders", Icon: ArrowLeftRight },
+    { to: "/inventory/store-orders", label: "Store Orders", Icon: ShoppingBasket },
+    ...(isAdminOrWarehouse ? [
+        { to: "/inventory/reorder-alerts", label: "Reorder Alerts", Icon: TriangleAlert },
+        { to: "/shoe-sales/inactive", label: "Inactive", Icon: Archive },
+    ] : []),
+];
+
+const PURCHASE_LINKS = [
+    { to: "/purchase/orders", label: "Purchase Orders", Icon: ClipboardList },
+    { to: "/purchase/receives", label: "Purchase Receives", Icon: PackageCheck },
+    { to: "/purchase/bills", label: "Bills", Icon: ReceiptText },
+    { to: "/purchase/vendor-credits", label: "Purchase Return", Icon: Undo2 },
+    { to: "/purchase/vendors", label: "Vendors", Icon: Building2 },
+];
+
+const LEDGER_LINKS = [
+    { to: "/ledgers/rent", label: "Rent Ledgers", Icon: House },
+    { to: "/ledgers/investor", label: "Investor Ledger", Icon: Landmark },
+    { to: "/ledgers/vendor", label: "Vendor Ledgers", Icon: Handshake },
+    { to: "/ledgers/subscription", label: "Subscription Ledgers", Icon: Repeat },
+];
+
+const MANAGE_USERS_LINKS = [
+    { to: "/manage-users/add-store", label: "Add New Store", Icon: Store },
+    { to: "/manage-users/add-user", label: "Add New User", Icon: UserPlus },
+    { to: "/manage-users/existing-users", label: "Existing Users", Icon: UserCog },
+    { to: "/manage-users/reset-password", label: "Reset Password", Icon: KeyRound },
+];
+
+// Sales Report and Inventory Report need Sales & Inventory access;
+// Expense Cap Report is for the roles that set expense limits (and cluster managers)
+const reportLinks = (withSalesInventory, withExpenseCap) => [
+    { to: "/BookingReport", label: "Booking Report", Icon: CalendarCheck },
+    { to: "/RentOutReport", label: "Rent Out Report", Icon: PackageOpen },
+    { to: "/securityReport", label: "Security Report", Icon: ShieldCheck },
+    { to: "/Revenuereport", label: "Revenue Report", Icon: TrendingUp },
+    ...(withSalesInventory ? [
+        { to: "/reports/sales", label: "Sales Report", Icon: IndianRupee },
+        { to: "/reports/inventory", label: "Inventory Report", Icon: Boxes },
+    ] : []),
+    { to: "/reports/income-expense", label: "Income & Expense", Icon: Scale },
+    ...(withExpenseCap ? [{ to: "/reports/expense-cap", label: "Expense Cap Report", Icon: Gauge }] : []),
+];
+
+// The menu each role sees, in order (same links and rules as before the redesign)
+const buildMenu = (user, { isAdminOrSuperAdmin, isClusterManager, isFinancialHead, canSeeLedgers, hasSalesInventoryAccess }) => {
+    const isAdminPower = user?.power === "admin";
+    const isAdminOrWarehouse = isAdminPower || user?.power === "warehouse";
+    const isAdminOrSuperRole = isAdminPower || user?.role === "superadmin";
+
+    const dashboard = navLink("dashboard", "Dashboard", LayoutDashboard, "/");
+    const financialSummary = navLink("financial-summary", "Financial Summary", FileText, "/datewisedaybook");
+    const recordExpense = navLink("record-expense", "Record Expense", Wallet, "/record-expense",
+        ["/record-expenses", "/record-expense/new", "/direct-expenses", "/indirect-expenses"]);
+    const closeReport = navLink("close-report", "Close Report", FolderClosed, "/CloseReport");
+    const adminClose = navLink("admin-close", "Admin Close", LockKeyhole, "/AdminClose");
+    const lateClosures = navLink("late-closures", "Late Closures", CalendarClock, "/PendingDaybookClosures");
+    const income = navLink("income", "Income", HandCoins, "/income");
+    const reports = (withSalesInventory, withExpenseCap) =>
+        navGroup("reports", "Reports", ChartColumn, reportLinks(withSalesInventory, withExpenseCap), ["/reports/"]);
+    const purchase = navGroup("purchase", "Purchase", Truck, PURCHASE_LINKS, ["/purchase/"]);
+    const ledgers = navGroup("ledgers", "Ledgers", NotebookTabs, LEDGER_LINKS, ["/ledgers/"]);
+
+    // Cluster manager: Financial Summary and Reports only
+    if (isClusterManager) {
+        return [financialSummary, reports(true, true)];
+    }
+
+    if (isFinancialHead) {
+        return [
+            dashboard,
+            financialSummary,
+            recordExpense,
+            closeReport,
+            adminClose,
+            lateClosures,
+            reports(true, true),
+            purchase,
+            ledgers,
+            income,
+            navLink("expenses", "Expenses", Receipt, "/expenses"),
+        ];
+    }
+
+    const seesAdminTools = isAdminPower || user?.locCode === "102";
+    return [
+        isAdminOrSuperAdmin && dashboard,
+        navLink("daybook", "Day Book", BookOpen, "/daybook"),
+        financialSummary,
+        hasSalesInventoryAccess && navGroup("sales", "Sales", ShoppingCart, SALES_LINKS, ["/sales/"]),
+        hasSalesInventoryAccess && navGroup("inventory", "Inventory", Box, inventoryLinks(isAdminOrWarehouse),
+            ["/inventory/", "/shoe-sales/items", "/shoe-sales/item-groups", "/shoe-sales/inactive"]),
+        isAdminOrWarehouse && purchase,
+        canSeeLedgers && ledgers,
+        reports(hasSalesInventoryAccess, isAdminOrSuperAdmin),
+        income,
+        isAdminOrSuperAdmin && recordExpense,
+        navLink("expenses", "All Expenses", Receipt, "/expenses"),
+        seesAdminTools && isAdminPower && closeReport,
+        seesAdminTools && isAdminOrSuperRole && adminClose,
+        seesAdminTools && isAdminOrSuperRole && lateClosures,
+        seesAdminTools && isAdminOrSuperRole && navGroup("manage-users", "Manage Users", Users, MANAGE_USERS_LINKS, ["/manage-users/"]),
+    ].filter(Boolean);
+};
+
+const isGroup = (item) => Array.isArray(item.links);
+const isLinkActive = (item, path) => path === item.to || item.matches.includes(path);
+const isGroupActive = (item, path) =>
+    item.links.some((l) => l.to === path) || item.prefixes.some((p) => path.startsWith(p));
+// A sub-menu link is the current page on its own path and on pages under it (…/new, …/:id)
+const isRowCurrent = (to, path) => path === to || path.startsWith(`${to}/`);
+
+// Rail button / link look
+const railItemClass = ({ active, expanded }) =>
+    [
+        "sidebar-button relative grid! place-items-center w-[52px] h-[52px] rounded-[16px] border-0! outline-none! cursor-pointer select-none",
+        "transition-[background-color,color,box-shadow,scale] duration-200 ease-out motion-reduce:transition-none active:scale-[.94]",
+        "focus-visible:ring-2! focus-visible:ring-[#c084fc]/70!",
+        active
+            ? "bg-[#a855f7] text-white! shadow-[0_6px_22px_rgba(168,85,247,.45)]!"
+            : expanded
+                ? `bg-[#27272a] text-white! shadow-none!`
+                : `bg-transparent text-zinc-400! shadow-none! hover:bg-[#27272a] hover:text-white!`,
+    ].join(" ");
+
 const Nav = () => {
     const location = useLocation();
+    const activePath = location.pathname;
     const currentuser = JSON.parse(localStorage.getItem("rootfinuser")); // Convert back to an object
 
     // Check if user has access to Sales and Inventory sections
@@ -96,25 +267,23 @@ const Nav = () => {
         .includes(userEmail);
     const hasSalesInventoryAccess = isAdmin || isInAllowedList;
 
-    const activePath = location.pathname;
+    const menu = buildMenu(currentuser, {
+        isAdminOrSuperAdmin,
+        isClusterManager,
+        isFinancialHead,
+        canSeeLedgers,
+        hasSalesInventoryAccess,
+    });
 
-    const [isHovered, setIsHovered] = useState(false);
-    const isOpen = isHovered;
-
+    // ── User (name shown on the avatar) ──────────────────────────────────────
     const [allLocations, setAllLocations] = useState(fallbackLocations);
-    const [showUserMenu, setShowUserMenu] = useState(false);
-    const [showLocationMenu, setShowLocationMenu] = useState(false);
-    const userMenuRef = useRef(null);
-    const locationMenuRef = useRef(null);
-
-    const getInitialUser = () => {
+    const [currentUser] = useState(() => {
         try {
             return JSON.parse(localStorage.getItem("rootfinuser")) || {};
         } catch {
             return {};
         }
-    };
-    const [currentUser, setCurrentUser] = useState(getInitialUser());
+    });
 
     useEffect(() => {
         const fetchStores = async () => {
@@ -135,60 +304,17 @@ const Nav = () => {
                                 mergedLocations.push(fallback);
                             }
                         });
-                        const sortedLocations = mergedLocations.sort((a, b) =>
-                            a.locName.localeCompare(b.locName)
-                        );
-                        setAllLocations(sortedLocations);
+                        setAllLocations(mergedLocations.sort((a, b) => a.locName.localeCompare(b.locName)));
                         return;
                     }
                 }
             } catch (error) {
                 console.error("Error fetching stores in Nav:", error);
             }
-            const sortedLocations = [...fallbackLocations].sort((a, b) =>
-                a.locName.localeCompare(b.locName)
-            );
-            setAllLocations(sortedLocations);
+            setAllLocations([...fallbackLocations].sort((a, b) => a.locName.localeCompare(b.locName)));
         };
         fetchStores();
     }, []);
-
-    // Close menus when clicking outside
-    useEffect(() => {
-        const handleClickOutside = (event) => {
-            if (userMenuRef.current && !userMenuRef.current.contains(event.target)) {
-                setShowUserMenu(false);
-            }
-            if (locationMenuRef.current && !locationMenuRef.current.contains(event.target)) {
-                setShowLocationMenu(false);
-            }
-        };
-        document.addEventListener("mousedown", handleClickOutside);
-        return () => document.removeEventListener("mousedown", handleClickOutside);
-    }, []);
-
-    useEffect(() => {
-        const handleToggleSidebar = () => {
-            setIsHovered(prev => !prev);
-        };
-        document.addEventListener("toggle-sidebar", handleToggleSidebar);
-        return () => document.removeEventListener("toggle-sidebar", handleToggleSidebar);
-    }, []);
-
-    const handleChangeLocation = (e) => {
-        const selectedCode = e.target.value;
-        const selectedItem = allLocations.find(item => item.locCode === selectedCode);
-        if (selectedItem) {
-            const updatedUser = {
-                ...currentUser,
-                locCode: selectedItem.locCode,
-                username: selectedItem.locName,
-            };
-            localStorage.setItem("rootfinuser", JSON.stringify(updatedUser));
-            setCurrentUser(updatedUser);
-            window.location.reload();
-        }
-    };
 
     const handleLogout = () => {
         try {
@@ -198,13 +324,6 @@ const Nav = () => {
             console.error("Logout error:", error);
         }
     };
-
-    const locationDisplayName =
-        allLocations.find(loc => loc.locCode === currentUser?.locCode)?.locName ||
-        currentUser?.storeName ||
-        currentUser?.username ||
-        currentUser?.locName ||
-        "";
 
     // Determine user display name for the profile tab
     // If user is admin / superadmin, always show 'Admin' (not store name or selected location)
@@ -227,568 +346,478 @@ const Nav = () => {
         }
         return "Staff User";
     };
-
     const displayName = getDisplayName();
+    const displayEmail = currentUser?.email || "admin@gmail.com";
+    const userInitial = displayName?.charAt(0)?.toUpperCase() || "U";
+    const userRoleLabel = currentUser?.power === 'admin'
+        ? 'Administrator'
+        : (currentUser?.role ? currentUser.role.replace('_', ' ') : 'Staff User');
 
-    useEffect(() => {
-        document.body.classList.add("sidebar-closed");
+    // ── Rail shown / hidden ──────────────────────────────────────────────────
+    // Shown by default; the "toggle-sidebar" event (menu buttons in page
+    // headers) hides and shows it. Pages follow it through the body classes and
+    // the "sidebar-changed" event (useSidebar).
+    const [railOpen, setRailOpen] = useState(true);
+    const hideOnRoute = activePath === "/login";
+    const showRail = railOpen && !hideOnRoute;
+
+    useLayoutEffect(() => {
+        document.body.classList.toggle("sidebar-open", showRail);
+        document.body.classList.toggle("sidebar-closed", !showRail);
+        window.dispatchEvent(new CustomEvent("sidebar-changed", { detail: { isOpen: showRail } }));
+    }, [showRail]);
+
+    useEffect(() => () => {
         document.body.classList.remove("sidebar-open");
-        window.dispatchEvent(new CustomEvent("sidebar-changed", { detail: { isOpen: false } }));
+        document.body.classList.add("sidebar-closed");
     }, []);
 
-    const getInitialSection = useMemo(() => {
-        if (activePath === "/reports/sales" || activePath === "/reports/sales-by-invoice" || activePath === "/reports/inventory" || activePath === "/reports/income-expense" || activePath === "/securityReport" || activePath === "/Revenuereport" || activePath === "/BookingReport" || activePath === "/RentOutReport" || activePath === "/reports/sales-by-group") {
-            return "reports";
-        }
-        if (activePath.startsWith("/inventory") ||
-            activePath.startsWith("/shoe-sales/items") ||
-            activePath.startsWith("/shoe-sales/item-groups") ||
-            activePath.startsWith("/shoe-sales/inactive")) {
-            return "inventory";
-        }
-        if (activePath.startsWith("/sales")) {
-            return "sales";
-        }
-        if (activePath.startsWith("/purchase")) {
-            return "purchase";
-        }
-        if (activePath.startsWith("/ledgers")) {
-            return "ledgers";
-        }
-        if (activePath.startsWith("/manage-users")) {
-            return "manageUsers";
-        }
-        return null;
-    }, [activePath]);
+    useEffect(() => {
+        const handleToggleSidebar = () => setRailOpen(prev => !prev);
+        document.addEventListener("toggle-sidebar", handleToggleSidebar);
+        return () => document.removeEventListener("toggle-sidebar", handleToggleSidebar);
+    }, []);
 
-    const [openSection, setOpenSection] = useState(getInitialSection);
+    // ── Sub-menu panel ───────────────────────────────────────────────────────
+    // Stays mounted after closing so it can animate out. `follow`: glide `top`
+    // to the new icon (only when switching groups while open). `openId` re-keys
+    // the rows on every open / switch so their cascade replays.
+    const panelId = useId();
+    const [panel, setPanel] = useState({ key: null, top: 0, open: false, follow: false, openId: 0 });
+    const railRef = useRef(null);
+    const panelRef = useRef(null);
+    const itemRefs = useRef({});
+    const closeTimer = useRef(null);
+    const hoverOpenedAt = useRef(0);
+    const pendingFocus = useRef(null); // "first" | "last": row to focus once the panel opens
+
+    const [tooltip, setTooltip] = useState(null); // { id, label, sub, top }
+    const [userMenu, setUserMenu] = useState(null); // { bottom } while open
+    const userButtonRef = useRef(null);
+    const userMenuRef = useRef(null);
+
+    const cancelClose = () => {
+        clearTimeout(closeTimer.current);
+        closeTimer.current = null;
+    };
+
+    const closePanel = useCallback(() => {
+        clearTimeout(closeTimer.current);
+        closeTimer.current = null;
+        setPanel(p => (p.open ? { ...p, open: false, follow: false } : p));
+    }, []);
+
+    const scheduleClose = () => {
+        cancelClose();
+        closeTimer.current = setTimeout(closePanel, CLOSE_DELAY);
+    };
+
+    const getRows = () => Array.from(panelRef.current?.querySelectorAll("[data-panel-row]") || []);
+    const focusRow = useCallback((which) => {
+        const rows = Array.from(panelRef.current?.querySelectorAll("[data-panel-row]") || []);
+        (which === "last" ? rows[rows.length - 1] : rows[0])?.focus();
+    }, []);
+
+    // Opens `group`'s panel next to its icon (focus: "first" | "last" row, for keyboard)
+    const openPanel = (group, focus = null) => {
+        cancelClose();
+        setTooltip(null);
+        setUserMenu(null);
+        if (panel.open && panel.key === group.key) {
+            if (focus) focusRow(focus);
+            return;
+        }
+        const el = itemRefs.current[group.key];
+        if (!el) return;
+        const rect = el.getBoundingClientRect();
+        const maxTop = window.innerHeight - (PANEL_CHROME + group.links.length * ROW_HEIGHT) - 12;
+        const top = Math.max(12, Math.min(rect.top - 6, maxTop));
+        pendingFocus.current = focus;
+        setPanel(p => ({
+            key: group.key,
+            top,
+            open: true,
+            follow: p.open && p.key !== group.key,
+            openId: p.openId + 1,
+        }));
+    };
 
     useEffect(() => {
-        setOpenSection(getInitialSection);
-    }, [getInitialSection]);
+        if (!panel.open || !pendingFocus.current) return;
+        const which = pendingFocus.current;
+        pendingFocus.current = null;
+        focusRow(which);
+    }, [panel, focusRow]);
 
-    const isReportsOpen = openSection === "reports";
-    const isInventoryOpen = openSection === "inventory";
-    const isSalesOpen = openSection === "sales";
-    const isPurchaseOpen = openSection === "purchase";
-    const isLedgersOpen = openSection === "ledgers";
-    const ledgerLinks = [
-        { to: "/ledgers/rent", label: "Rent Ledgers" },
-        { to: "/ledgers/investor", label: "Investor Ledger" },
-        { to: "/ledgers/vendor", label: "Vendor Ledgers" },
-        { to: "/ledgers/subscription", label: "Subscription Ledgers" },
-    ];
-    const isLedgersActive = activePath.startsWith("/ledgers");
-    const isManageUsersOpen = openSection === "manageUsers";
+    // Labels for single links and the avatar (showing one closes any sub-menu)
+    const showTooltip = (el, label, sub = "") => {
+        const rect = el.getBoundingClientRect();
+        closePanel();
+        setTooltip({ id: label, label, sub, top: rect.top + rect.height / 2 });
+    };
+    const hideTooltip = () => setTooltip(null);
 
-    const inventoryLinks = [
-        { to: "/shoe-sales/items", label: "Items", Icon: List },
-        // Only show these for admin and warehouse users
-        ...(currentuser.power === 'admin' || currentuser.power === 'warehouse' ? [
-            { to: "/shoe-sales/item-groups", label: "Item Groups", Icon: Layers },
-            { to: "/inventory/adjustments", label: "Inventory Adjustments", Icon: SlidersHorizontal },
-        ] : []),
-        { to: "/inventory/transfer-orders", label: "Transfer Orders", Icon: ArrowLeftRight },
-        { to: "/inventory/store-orders", label: "Store Orders", Icon: ShoppingBasket },
-        // Only show these for admin and warehouse users
-        ...(currentuser.power === 'admin' || currentuser.power === 'warehouse' ? [
-            { to: "/inventory/reorder-alerts", label: "Reorder Alerts", Icon: AlertTriangle },
-            { to: "/shoe-sales/inactive", label: "Inactive", Icon: FolderClosed }
-        ] : [])
-    ];
-    const salesLinks = [
-        { to: "/sales/invoices", label: "Invoices", Icon: FileTextIcon },
-        { to: "/sales/returns", label: "Invoice Return", Icon: RotateCcw }
-    ];
-    const isInventoryActive = inventoryLinks.some((link) => link.to === activePath) ||
-        activePath.startsWith("/shoe-sales/items") ||
-        (currentuser.power === 'admin' || currentuser.power === 'warehouse') && activePath.startsWith("/shoe-sales/item-groups") ||
-        (currentuser.power === 'admin' || currentuser.power === 'warehouse') && activePath.startsWith("/shoe-sales/inactive") ||
-        activePath.startsWith("/inventory/store-orders");
-    const isSalesActive = salesLinks.some((link) => link.to === activePath);
-    const purchaseLinks = [
-        { to: "/purchase/orders", label: "Purchase Orders", Icon: ClipboardList },
-        { to: "/purchase/receives", label: "Purchase Receives", Icon: PackageCheck },
-        { to: "/purchase/bills", label: "Bills", Icon: ReceiptText },
-        { to: "/purchase/vendor-credits", label: "Purchase Return", Icon: ReceiptText },
-        { to: "/purchase/vendors", label: "Vendors", Icon: Users },
-    ];
-    const isPurchaseActive = purchaseLinks.some((link) => link.to === activePath);
+    // Close everything on a route change, and when the rail is hidden
+    useEffect(() => {
+        closePanel();
+        setTooltip(null);
+        setUserMenu(null);
+    }, [activePath, showRail, closePanel]);
 
-    const manageUsersLinks = [
-        { to: "/manage-users/add-store", label: "Add New Store", Icon: Store },
-        { to: "/manage-users/add-user", label: "Add New User", Icon: UserPlus },
-        { to: "/manage-users/existing-users", label: "Existing Users", Icon: UserCog },
-        { to: "/manage-users/reset-password", label: "Reset Password", Icon: KeyRound },
-    ];
-    const isManageUsersActive = manageUsersLinks.some((link) => link.to === activePath);
+    // Escape, a press outside the rail and its menus, or a resize closes them
+    useEffect(() => {
+        const onKeyDown = (e) => {
+            if (e.key !== "Escape") return;
+            if (panel.open) {
+                const key = panel.key;
+                closePanel();
+                itemRefs.current[key]?.focus();
+            }
+            if (userMenu) {
+                setUserMenu(null);
+                userButtonRef.current?.focus();
+            }
+        };
+        const onPointerDown = (e) => {
+            const t = e.target;
+            if (railRef.current?.contains(t) || panelRef.current?.contains(t) || userMenuRef.current?.contains(t)) return;
+            closePanel();
+            setUserMenu(null);
+        };
+        const onResize = () => {
+            closePanel();
+            setTooltip(null);
+            setUserMenu(null);
+        };
+        document.addEventListener("keydown", onKeyDown);
+        document.addEventListener("pointerdown", onPointerDown);
+        window.addEventListener("resize", onResize);
+        return () => {
+            document.removeEventListener("keydown", onKeyDown);
+            document.removeEventListener("pointerdown", onPointerDown);
+            window.removeEventListener("resize", onResize);
+        };
+    }, [panel.open, panel.key, userMenu, closePanel]);
 
-    const isReportsActive = [
-        "/securityReport",
-        "/Revenuereport",
-        "/BookingReport",
-        "/RentOutReport",
-        "/reports/income-expense",
-        "/reports/sales-by-group",
-        ...(hasSalesInventoryAccess ? ["/reports/sales", "/reports/sales-by-invoice", "/reports/inventory"] : [])
-    ].includes(activePath);
+    useEffect(() => () => clearTimeout(closeTimer.current), []);
 
-    const groupButtonClasses = (isOpen, hasActiveChild) => {
-        const shouldHighlight = (isOpen && !hasActiveChild) || (!isOpen && hasActiveChild);
-        return `sidebar-button flex items-center justify-between w-full px-5 py-3 text-[14px] font-medium rounded-full transition-all ${shouldHighlight
-            ? "bg-[#a855f7] text-white font-semibold shadow-sm"
-            : (isOpen || hasActiveChild)
-                ? "text-white font-semibold"
-                : "text-zinc-400 hover:text-white hover:bg-[#27272a]/60"
-        }`;
+    // Group icon handlers
+    const groupHandlers = (group) => ({
+        onMouseEnter: () => {
+            const wasOpenHere = panel.open && panel.key === group.key;
+            openPanel(group);
+            if (!wasOpenHere) hoverOpenedAt.current = Date.now();
+        },
+        onMouseLeave: scheduleClose,
+        onClick: (e) => {
+            // Enter / Space: open and go into the menu
+            if (e.detail === 0) {
+                openPanel(group, "first");
+                return;
+            }
+            if (panel.open && panel.key === group.key) {
+                // A tap fires mouseenter (which opened it) and then click: keep it open
+                if (Date.now() - hoverOpenedAt.current < HOVER_CLICK_GRACE) return;
+                closePanel();
+            } else {
+                openPanel(group);
+                hoverOpenedAt.current = 0;
+            }
+        },
+        onKeyDown: (e) => {
+            if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+                e.preventDefault();
+                openPanel(group, "first");
+            } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                openPanel(group, "last");
+            }
+        },
+    });
+
+    const onPanelKeyDown = (e) => {
+        const rows = getRows();
+        if (rows.length === 0) return;
+        const i = rows.indexOf(document.activeElement);
+        let next = null;
+        if (e.key === "ArrowDown") next = i < 0 ? 0 : (i + 1) % rows.length;
+        else if (e.key === "ArrowUp") next = i < 0 ? rows.length - 1 : (i - 1 + rows.length) % rows.length;
+        else if (e.key === "Home") next = 0;
+        else if (e.key === "End") next = rows.length - 1;
+        else if (e.key === "ArrowLeft") {
+            e.preventDefault();
+            const key = panel.key;
+            closePanel();
+            itemRefs.current[key]?.focus();
+            return;
+        }
+        if (next !== null) {
+            e.preventDefault();
+            rows[next].focus();
+        }
     };
 
-    const subLinkClasses = (path) =>
-        `block w-full pl-6 pr-4 py-2.5 text-[13px] whitespace-nowrap truncate transition-colors ${(activePath === path || (path.startsWith("/ledgers/") && activePath.startsWith(path)))
-            ? "bg-[#a855f7] text-white font-semibold"
-            : "text-zinc-400 font-medium hover:text-white hover:bg-[#27272a]/40"
-        }`;
-
-    const singleLinkClasses = (path) => {
-        const isActive = activePath === path || 
-            (path === "/record-expense" && (activePath === "/record-expense" || activePath === "/direct-expenses" || activePath === "/indirect-expenses"));
-        return `flex items-center gap-3.5 px-5 py-3 text-[14px] font-medium whitespace-nowrap truncate transition-all rounded-full ${isActive
-            ? "bg-[#a855f7] text-white font-semibold shadow-sm"
-            : "text-zinc-400 hover:text-white hover:bg-[#27272a]/60"
-        }`;
+    const onPanelBlur = (e) => {
+        if (!panelRef.current?.contains(e.relatedTarget)) closePanel();
     };
 
-    // alert(location.pathname)
-    const isInvoiceCreatePage = activePath === "/sales/invoices/new" || activePath.startsWith("/sales/invoices/edit");
-    const sidebarWidth = isInvoiceCreatePage ? "w-56" : "w-64";
-    const sidebarTranslate = isInvoiceCreatePage ? "-translate-x-56" : "-translate-x-64";
+    const toggleUserMenu = () => {
+        hideTooltip();
+        closePanel();
+        if (userMenu) {
+            setUserMenu(null);
+            return;
+        }
+        const rect = userButtonRef.current?.getBoundingClientRect();
+        setUserMenu({ bottom: rect ? window.innerHeight - rect.bottom : 16 });
+    };
+
+    const panelGroup = panel.key ? menu.find(m => m.key === panel.key && isGroup(m)) : null;
+    const floatLeft = RAIL_WIDTH + PANEL_GAP;
+
+    if (hideOnRoute) return null;
 
     return (
-        <div className={`flex ${location.pathname === "/login" ? "hidden" : "block"}`}>
-            {/* Invisible hover strip on left edge to trigger sidebar on mouse hover or tap */}
-            <div
-                onMouseEnter={() => setIsHovered(true)}
-                onClick={() => setIsHovered(!isHovered)}
-                className="fixed top-0 left-0 w-8 md:w-6 h-full z-[99990] cursor-pointer no-print"
-                title="Tap or Hover to view menu"
-            />
-
-            {/* Mobile Backdrop overlay */}
-            {isOpen && (
-                <div 
-                    className="fixed inset-0 bg-black/50 z-[99998] lg:hidden"
-                    onClick={() => setIsHovered(false)}
+        <>
+            {/* While the rail is hidden: hover or tap the left edge to bring it back */}
+            {!showRail && (
+                <div
+                    onMouseEnter={() => setRailOpen(true)}
+                    onClick={() => setRailOpen(true)}
+                    className="fixed top-0 left-0 w-8 md:w-6 h-full z-40 cursor-pointer no-print print:hidden"
+                    title="Tap or Hover to view menu"
+                    aria-hidden="true"
                 />
             )}
 
-            {/* Sidebar */}
-            <div
-                onMouseEnter={() => setIsHovered(true)}
-                onMouseLeave={() => setIsHovered(false)}
-                className={`fixed top-0 left-0 h-full ${sidebarWidth} z-[99999] transform flex flex-col justify-between bg-[#18181b] text-white transition-transform duration-300 shadow-2xl ${isOpen ? "translate-x-0" : sidebarTranslate
-                    }`}
+            {/* ── Rail ── */}
+            <aside
+                ref={railRef}
+                aria-label="Main navigation"
+                inert={!showRail}
+                className={`no-print print:hidden fixed inset-y-0 left-0 z-40 w-[80px] flex flex-col items-center ${C.rail} transition-[translate] duration-300 ${EASE_OUT} motion-reduce:transition-none ${showRail ? "translate-x-0" : "-translate-x-full"}`}
             >
-                <div className="flex flex-col flex-1 overflow-hidden">
-                    <div className="pl-7 pr-5 pt-6 pb-15 flex items-center justify-between">
-                        <Link to="/" className="flex items-center">
-                            <img
-                                src={rootfinLogo}
-                                alt="RootFin"
-                                className="h-6 w-auto object-contain select-none"
-                            />
-                        </Link>
-                    </div>
-                    <nav className="space-y-5 px-3 overflow-y-auto pb-4 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
-
-                        {/* ── CLUSTER MANAGER: only Financial Summary + Reports ── */}
-                        {isClusterManager ? (
-                            <>
-                                <Link to="/datewisedaybook" className={singleLinkClasses("/datewisedaybook")}>
-                                    <FileTextIcon size={18} className="shrink-0" />
-                                    <span>Financial Summary</span>
-                                </Link>
-
-                                <div>
-                                    <button
-                                        onClick={() => setOpenSection(isReportsOpen ? null : "reports")}
-                                        className={groupButtonClasses(isReportsOpen, isReportsActive)}
-                                    >
-                                        <div className="flex w-full items-center gap-3.5">
-                                            <LineChart size={18} className="shrink-0" />
-                                            <span className="flex-1 text-left whitespace-nowrap truncate">Reports</span>
-                                            <ChevronDown size={16} className={`shrink-0 transition-transform ${isReportsOpen ? "rotate-180 text-white" : "rotate-0 text-zinc-400"}`} />
-                                        </div>
-                                    </button>
-                                    {isReportsOpen && (
-                                        <div className="mt-1 space-y-0.5 border-l border-[#27272a] ml-[25px]">
-                                            <Link to="/BookingReport" className={subLinkClasses('/BookingReport')}><span>Booking Report</span></Link>
-                                            <Link to="/RentOutReport" className={subLinkClasses('/RentOutReport')}><span>Rent Out Report</span></Link>
-                                            <Link to="/securityReport" className={subLinkClasses('/securityReport')}><span>Security Report</span></Link>
-                                            <Link to="/Revenuereport" className={subLinkClasses('/Revenuereport')}><span>Revenue Report</span></Link>
-                                            <Link to="/reports/sales-by-invoice" className={subLinkClasses('/reports/sales-by-invoice')}><span>Sales by Invoice</span></Link>
-                                            <Link to="/reports/sales" className={subLinkClasses('/reports/sales')}><span>Sales Report</span></Link>
-                                            <Link to="/reports/sales-by-group" className={subLinkClasses('/reports/sales-by-group')}><span>Sales by Group</span></Link>
-                                            <Link to="/reports/inventory" className={subLinkClasses('/reports/inventory')}><span>Inventory Report</span></Link>
-                                            <Link to="/reports/income-expense" className={subLinkClasses('/reports/income-expense')}><span>Income &amp; Expense</span></Link>
-                                        </div>
-                                    )}
-                                </div>
-                            </>
-                        ) : isFinancialHead ? (
-                            <>
-                                {/* Dashboard */}
-                                <Link to="/" className={singleLinkClasses("/")}>
-                                    <LineChart size={18} className="shrink-0" />
-                                    <span>Dashboard</span>
-                                </Link>
-
-                                {/* Financial Summary */}
-                                <Link to="/datewisedaybook" className={singleLinkClasses("/datewisedaybook")}>
-                                    <FileTextIcon size={18} className="shrink-0" />
-                                    <span>Financial Summary</span>
-                                </Link>
-
-                                {/* Record Expense */}
-                                <Link to="/record-expense" className={singleLinkClasses("/record-expense")}>
-                                    <Wallet size={18} className="shrink-0" />
-                                    <span>Record Expense</span>
-                                </Link>
-
-                                {/* Close Report */}
-                                <Link to="/CloseReport" className={singleLinkClasses("/CloseReport")}>
-                                    <FolderClosed size={18} className="shrink-0" />
-                                    <span>Close Report</span>
-                                </Link>
-
-                                {/* Admin Close */}
-                                <Link to="/AdminClose" className={singleLinkClasses("/AdminClose")}>
-                                    <Notebook size={18} className="shrink-0" />
-                                    <span>Admin Close</span>
-                                </Link>
-
-                                {/* Late Closures */}
-                                <Link to="/PendingDaybookClosures" className={singleLinkClasses("/PendingDaybookClosures")}>
-                                    <Notebook size={18} className="shrink-0" />
-                                    <span>Late Closures</span>
-                                </Link>
-
-                                {/* Reports */}
-                                <div>
-                                    <button
-                                        onClick={() => setOpenSection(isReportsOpen ? null : "reports")}
-                                        className={groupButtonClasses(isReportsOpen, isReportsActive)}
-                                    >
-                                        <div className="flex w-full items-center gap-3.5">
-                                            <LineChart size={18} className="shrink-0" />
-                                            <span className="flex-1 text-left whitespace-nowrap truncate">Reports</span>
-                                            <ChevronDown size={16} className={`shrink-0 transition-transform ${isReportsOpen ? "rotate-180 text-white" : "rotate-0 text-zinc-400"}`} />
-                                        </div>
-                                    </button>
-                                    {isReportsOpen && (
-                                        <div className="mt-1 space-y-0.5 border-l border-[#27272a] ml-[25px]">
-                                            <Link to="/BookingReport" className={subLinkClasses('/BookingReport')}><span>Booking Report</span></Link>
-                                            <Link to="/RentOutReport" className={subLinkClasses('/RentOutReport')}><span>Rent Out Report</span></Link>
-                                            <Link to="/securityReport" className={subLinkClasses('/securityReport')}><span>Security Report</span></Link>
-                                            <Link to="/Revenuereport" className={subLinkClasses('/Revenuereport')}><span>Revenue Report</span></Link>
-                                            <Link to="/reports/sales-by-invoice" className={subLinkClasses('/reports/sales-by-invoice')}><span>Sales by Invoice</span></Link>
-                                            <Link to="/reports/sales" className={subLinkClasses('/reports/sales')}><span>Sales Report</span></Link>
-                                            <Link to="/reports/sales-by-group" className={subLinkClasses('/reports/sales-by-group')}><span>Sales by Group</span></Link>
-                                            <Link to="/reports/inventory" className={subLinkClasses('/reports/inventory')}><span>Inventory Report</span></Link>
-                                            <Link to="/reports/income-expense" className={subLinkClasses('/reports/income-expense')}><span>Income &amp; Expense</span></Link>
-                                        </div>
-                                    )}
-                                </div>
-
-                                {/* Purchase */}
-                                <div>
-                                    <button onClick={() => setOpenSection(isPurchaseOpen ? null : "purchase")} className={groupButtonClasses(isPurchaseOpen, isPurchaseActive)}>
-                                        <div className="flex w-full items-center gap-3.5">
-                                            <Truck size={18} className="shrink-0" />
-                                            <span className="flex-1 text-left whitespace-nowrap truncate">Purchase</span>
-                                            <ChevronDown size={16} className={`shrink-0 transition-transform ${isPurchaseOpen ? "rotate-180 text-white" : "rotate-0 text-zinc-400"}`} />
-                                        </div>
-                                    </button>
-                                    {isPurchaseOpen && (
-                                        <div className="mt-1 space-y-0.5 border-l border-[#27272a] ml-[25px]">
-                                            {purchaseLinks.map(({ to, label }) => (
-                                                <Link key={to} to={to} className={subLinkClasses(to)}><span>{label}</span></Link>
-                                            ))}
-                                        </div>
-                                    )}
-                                </div>
-
-                                {/* Ledgers */}
-                                <div>
-                                    <button onClick={() => setOpenSection(isLedgersOpen ? null : "ledgers")} className={groupButtonClasses(isLedgersOpen, isLedgersActive)}>
-                                        <div className="flex w-full items-center gap-3.5">
-                                            <Notebook size={18} className="shrink-0" />
-                                            <span className="flex-1 text-left whitespace-nowrap truncate">Ledgers</span>
-                                            <ChevronDown size={16} className={`shrink-0 transition-transform ${isLedgersOpen ? "rotate-180 text-white" : "rotate-0 text-zinc-400"}`} />
-                                        </div>
-                                    </button>
-                                    {isLedgersOpen && (
-                                        <div className="mt-1 space-y-0.5 border-l border-[#27272a] ml-[25px]">
-                                            {ledgerLinks.map(({ to, label }) => (
-                                                <Link key={to} to={to} className={subLinkClasses(to)}><span>{label}</span></Link>
-                                            ))}
-                                        </div>
-                                    )}
-                                </div>
-
-                                {/* Income & Expenses */}
-                                <Link to="/income" className={singleLinkClasses("/income")}><DollarSign size={18} className="shrink-0" /><span>Income</span></Link>
-                                <Link to="/expenses" className={singleLinkClasses("/expenses")}><DollarSign size={18} className="shrink-0" /><span>Expenses</span></Link>
-                            </>
-                        ) : (
-                            <>
-                                {/* Dashboard - Only for Admin / Super Admin */}
-                                {isAdminOrSuperAdmin && (
-                                    <Link to="/" className={singleLinkClasses("/")}>
-                                        <LineChart size={18} className="shrink-0" />
-                                        <span>Dashboard</span>
-                                    </Link>
-                                )}
-
-                                {/* Day Book - Standalone */}
-                                <Link to="/daybook" className={singleLinkClasses("/daybook")}>
-                                    <FileText size={18} className="shrink-0" />
-                                    <span>Day Book</span>
-                                </Link>
-
-                                {/* Financial Summary - Standalone */}
-                                <Link to="/datewisedaybook" className={singleLinkClasses("/datewisedaybook")}>
-                                    <FileTextIcon size={18} className="shrink-0" />
-                                    <span>Financial Summary</span>
-                                </Link>
-
-                                {/* Sales */}
-                                {hasSalesInventoryAccess && (
-                                    <div>
-                                        <button onClick={() => setOpenSection(isSalesOpen ? null : "sales")} className={groupButtonClasses(isSalesOpen, isSalesActive)}>
-                                            <div className="flex w-full items-center gap-3.5">
-                                                <ShoppingCart size={18} className="shrink-0" />
-                                                <span className="flex-1 text-left whitespace-nowrap truncate">Sales</span>
-                                                <ChevronDown size={16} className={`shrink-0 transition-transform ${isSalesOpen ? "rotate-180 text-white" : "rotate-0 text-zinc-400"}`} />
-                                            </div>
-                                        </button>
-                                        {isSalesOpen && (
-                                            <div className="mt-1 space-y-0.5 border-l border-[#27272a] ml-[25px]">
-                                                {salesLinks.map(({ to, label }) => (
-                                                    <Link key={to} to={to} className={subLinkClasses(to)}><span>{label}</span></Link>
-                                                ))}
-                                            </div>
-                                        )}
-                                    </div>
-                                )}
-
-                                {/* Inventory */}
-                                {hasSalesInventoryAccess && (
-                                    <div>
-                                        <button onClick={() => setOpenSection(isInventoryOpen ? null : "inventory")} className={groupButtonClasses(isInventoryOpen, isInventoryActive)}>
-                                            <div className="flex w-full items-center gap-3.5">
-                                                <Box size={18} className="shrink-0" />
-                                                <span className="flex-1 text-left whitespace-nowrap truncate">Inventory</span>
-                                                <ChevronDown size={16} className={`shrink-0 transition-transform ${isInventoryOpen ? "rotate-180 text-white" : "rotate-0 text-zinc-400"}`} />
-                                            </div>
-                                        </button>
-                                        {isInventoryOpen && (
-                                            <div className="mt-1 space-y-0.5 border-l border-[#27272a] ml-[25px]">
-                                                {inventoryLinks.map(({ to, label }) => (
-                                                    <Link key={to} to={to} className={subLinkClasses(to)}><span>{label}</span></Link>
-                                                ))}
-                                            </div>
-                                        )}
-                                    </div>
-                                )}
-
-                                {/* Purchase */}
-                                {(currentuser.power === 'admin' || currentuser.power === 'warehouse') && (
-                                    <div>
-                                        <button onClick={() => setOpenSection(isPurchaseOpen ? null : "purchase")} className={groupButtonClasses(isPurchaseOpen, isPurchaseActive)}>
-                                            <div className="flex w-full items-center gap-3.5">
-                                                <Truck size={18} className="shrink-0" />
-                                                <span className="flex-1 text-left whitespace-nowrap truncate">Purchase</span>
-                                                <ChevronDown size={16} className={`shrink-0 transition-transform ${isPurchaseOpen ? "rotate-180 text-white" : "rotate-0 text-zinc-400"}`} />
-                                            </div>
-                                        </button>
-                                        {isPurchaseOpen && (
-                                            <div className="mt-1 space-y-0.5 border-l border-[#27272a] ml-[25px]">
-                                                {purchaseLinks.map(({ to, label }) => (
-                                                    <Link key={to} to={to} className={subLinkClasses(to)}><span>{label}</span></Link>
-                                                ))}
-                                            </div>
-                                        )}
-                                    </div>
-                                )}
-
-                                {/* Ledgers - only Admin / Super Admin (Financial Head has its own menu) */}
-                                {canSeeLedgers && (
-                                <div>
-                                    <button onClick={() => setOpenSection(isLedgersOpen ? null : "ledgers")} className={groupButtonClasses(isLedgersOpen, isLedgersActive)}>
-                                        <div className="flex w-full items-center gap-3.5">
-                                            <Notebook size={18} className="shrink-0" />
-                                            <span className="flex-1 text-left whitespace-nowrap truncate">Ledgers</span>
-                                            <ChevronDown size={16} className={`shrink-0 transition-transform ${isLedgersOpen ? "rotate-180 text-white" : "rotate-0 text-zinc-400"}`} />
-                                        </div>
-                                    </button>
-                                    {isLedgersOpen && (
-                                        <div className="mt-1 space-y-0.5 border-l border-[#27272a] ml-[25px]">
-                                            {ledgerLinks.map(({ to, label }) => (
-                                                <Link key={to} to={to} className={subLinkClasses(to)}><span>{label}</span></Link>
-                                            ))}
-                                        </div>
-                                    )}
-                                </div>
-                                )}
-
-                                {/* Reports */}
-                                <div>
-                                    <button onClick={() => setOpenSection(isReportsOpen ? null : "reports")} className={groupButtonClasses(isReportsOpen, isReportsActive)}>
-                                        <div className="flex w-full items-center gap-3.5">
-                                            <LineChart size={18} className="shrink-0" />
-                                            <span className="flex-1 text-left whitespace-nowrap truncate">Reports</span>
-                                            <ChevronDown size={16} className={`shrink-0 transition-transform ${isReportsOpen ? "rotate-180 text-white" : "rotate-0 text-zinc-400"}`} />
-                                        </div>
-                                    </button>
-                                    {isReportsOpen && (
-                                        <div className="mt-1 space-y-0.5 border-l border-[#27272a] ml-[25px]">
-                                            <Link to="/BookingReport" className={subLinkClasses('/BookingReport')}><span>Booking Report</span></Link>
-                                            <Link to="/RentOutReport" className={subLinkClasses('/RentOutReport')}><span>Rent Out Report</span></Link>
-                                            <Link to="/securityReport" className={subLinkClasses('/securityReport')}><span>Security Report</span></Link>
-                                            <Link to="/Revenuereport" className={subLinkClasses('/Revenuereport')}><span>Revenue Report</span></Link>
-                                            {hasSalesInventoryAccess && (
-                                                <>
-                                                    <Link to="/reports/sales-by-invoice" className={subLinkClasses('/reports/sales-by-invoice')}><span>Sales by Invoice</span></Link>
-                                                    <Link to="/reports/sales" className={subLinkClasses('/reports/sales')}><span>Sales Report</span></Link>
-                                                    <Link to="/reports/sales-by-group" className={subLinkClasses('/reports/sales-by-group')}><span>Sales by Group</span></Link>
-                                                    <Link to="/reports/inventory" className={subLinkClasses('/reports/inventory')}><span>Inventory Report</span></Link>
-                                                </>
-                                            )}
-                                            <Link to="/reports/income-expense" className={subLinkClasses('/reports/income-expense')}><span>Income &amp; Expense</span></Link>
-                                        </div>
-                                    )}
-                                </div>
-
-                                {/* Income & Expenses */}
-                                <Link to="/income" className={singleLinkClasses("/income")}><DollarSign size={18} className="shrink-0" /><span>Income</span></Link>
-                                {isAdminOrSuperAdmin && (
-                                    <Link to="/record-expense" className={singleLinkClasses("/record-expense")}><Wallet size={18} className="shrink-0" /><span>Record Expense</span></Link>
-                                )}
-                                <Link to="/expenses" className={singleLinkClasses("/expenses")}><DollarSign size={18} className="shrink-0" /><span>All Expenses</span></Link>
-
-                                {/* Admin only */}
-                                {(currentuser.power === 'admin' || currentuser.locCode === '102') && (
-                                    <>
-                                        {currentuser.power === 'admin' && (
-                                            <Link to="/CloseReport" className={singleLinkClasses("/CloseReport")}><FolderClosed size={18} className="shrink-0" /><span>Close Report</span></Link>
-                                        )}
-                                        {(currentuser.power === 'admin' || currentuser.role === 'superadmin') && (
-                                            <Link to="/AdminClose" className={singleLinkClasses("/AdminClose")}><Notebook size={18} className="shrink-0" /><span>Admin Close</span></Link>
-                                        )}
-                                        
-                                        {(currentuser.power === 'admin' || currentuser.role === 'superadmin') && (
-                                            <Link to="/PendingDaybookClosures" className={singleLinkClasses("/PendingDaybookClosures")}><Notebook size={18} className="shrink-0" /><span>Late Closures</span></Link>
-                                        )}
-
-                                        {/* Manage Users — admin and super admin */}
-                                        {(currentuser.power === 'admin' || currentuser.role === 'superadmin') && (
-                                            <div>
-                                                <button onClick={() => setOpenSection(isManageUsersOpen ? null : "manageUsers")} className={groupButtonClasses(isManageUsersOpen, isManageUsersActive)}>
-                                                    <div className="flex w-full items-center gap-3.5">
-                                                        <Users size={18} className="shrink-0" />
-                                                        <span className="flex-1 text-left whitespace-nowrap truncate">Manage Users</span>
-                                                        <ChevronDown size={16} className={`shrink-0 transition-transform ${isManageUsersOpen ? "rotate-180 text-white" : "rotate-0 text-zinc-400"}`} />
-                                                    </div>
-                                                </button>
-                                                {isManageUsersOpen && (
-                                                    <div className="mt-1 space-y-0.5 border-l border-[#27272a] ml-[25px]">
-                                                        {manageUsersLinks.map(({ to, label }) => (
-                                                            <Link key={to} to={to} className={subLinkClasses(to)}><span>{label}</span></Link>
-                                                        ))}
-                                                    </div>
-                                                )}
-                                            </div>
-                                        )}
-                                    </>
-                                )}
-                            </>
-                        )}
-                    </nav>
+                {/* Logo */}
+                <div className="shrink-0 pt-[20px] pb-[22px]">
+                    <Link
+                        to="/"
+                        aria-label="RootFin home"
+                        className="grid place-items-center w-[44px] h-[44px] rounded-full bg-[#a855f7] text-white text-[19px] font-extrabold leading-none shadow-[0_0_26px_rgba(168,85,247,.5)] outline-none focus-visible:ring-2 focus-visible:ring-[#c084fc]/70"
+                    >
+                        R
+                    </Link>
                 </div>
 
-                {/* Fixed Bottom Section: User Profile Tab */}
-                <div className="p-4 bg-[#18181b]">
-                    <div className="relative" ref={userMenuRef}>
-                        {/* User Menu Popover */}
-                        {showUserMenu && (
-                            <div
-                                className="absolute bottom-full left-0 right-0 mb-2 bg-[#18181b] border border-zinc-700 shadow-2xl rounded-2xl p-4 text-white z-50 space-y-3"
-                                onClick={(e) => e.stopPropagation()}
-                            >
-                                <div className="pb-3 border-b border-zinc-800 flex items-center gap-3">
-                                    <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-[#a855f7] to-[#ec4899] flex items-center justify-center shrink-0 shadow-lg text-white font-bold text-lg">
-                                        {displayName?.charAt(0)?.toUpperCase() || "U"}
-                                    </div>
-                                    <div className="flex flex-col overflow-hidden">
-                                        <span className="text-sm font-bold text-white truncate">
-                                            {displayName}
-                                        </span>
-                                        <span className="text-[11px] text-purple-400 capitalize font-medium">
-                                            {currentUser?.power === 'admin' ? 'Administrator' : (currentUser?.role ? currentUser.role.replace('_', ' ') : 'Staff User')}
-                                        </span>
-                                    </div>
-                                </div>
+                {/* Menu (scrolls on short screens; scrollbar hidden) */}
+                <nav
+                    className="flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_bottom,transparent,#000_10px,#000_calc(100%-14px),transparent)]"
+                    onScroll={() => {
+                        closePanel();
+                        hideTooltip();
+                    }}
+                >
+                    <ul className="flex flex-col items-center gap-[6px] py-[10px]">
+                        {menu.map((item) => {
+                            const { Icon } = item;
+                            if (isGroup(item)) {
+                                const active = isGroupActive(item, activePath);
+                                const expanded = panel.open && panel.key === item.key;
+                                return (
+                                    <li key={item.key}>
+                                        <button
+                                            type="button"
+                                            ref={(el) => { itemRefs.current[item.key] = el; }}
+                                            aria-label={item.label}
+                                            aria-haspopup="menu"
+                                            aria-expanded={expanded}
+                                            aria-controls={panelId}
+                                            className={railItemClass({ active, expanded })}
+                                            {...groupHandlers(item)}
+                                        >
+                                            <Icon size={20} strokeWidth={1.75} aria-hidden="true" />
+                                        </button>
+                                    </li>
+                                );
+                            }
+                            const active = isLinkActive(item, activePath);
+                            return (
+                                <li key={item.key}>
+                                    <Link
+                                        to={item.to}
+                                        ref={(el) => { itemRefs.current[item.key] = el; }}
+                                        aria-label={item.label}
+                                        aria-current={active ? "page" : undefined}
+                                        className={railItemClass({ active, expanded: false })}
+                                        onMouseEnter={(e) => showTooltip(e.currentTarget, item.label)}
+                                        onMouseLeave={hideTooltip}
+                                        onFocus={(e) => showTooltip(e.currentTarget, item.label)}
+                                        onBlur={hideTooltip}
+                                    >
+                                        <Icon size={20} strokeWidth={1.75} aria-hidden="true" />
+                                    </Link>
+                                </li>
+                            );
+                        })}
+                    </ul>
+                </nav>
 
-                                <button
-                                    onClick={handleLogout}
-                                    className="w-full py-2.5 bg-red-600 hover:bg-red-700 active:scale-[0.99] text-white font-semibold rounded-xl text-xs transition-colors flex items-center justify-center gap-2 shadow-md cursor-pointer mt-2"
-                                >
-                                    <span>Logout</span>
-                                </button>
-                            </div>
-                        )}
+                {/* User (pinned at the bottom): hover for name and email, click for the account menu */}
+                <div className="shrink-0 pt-[12px] pb-[16px]">
+                    <button
+                        type="button"
+                        ref={userButtonRef}
+                        aria-label={`${displayName}, account menu`}
+                        aria-haspopup="menu"
+                        aria-expanded={!!userMenu}
+                        onClick={toggleUserMenu}
+                        onMouseEnter={(e) => { if (!userMenu) showTooltip(e.currentTarget, displayName, displayEmail); }}
+                        onMouseLeave={hideTooltip}
+                        onFocus={(e) => { if (!userMenu) showTooltip(e.currentTarget, displayName, displayEmail); }}
+                        onBlur={hideTooltip}
+                        className={`sidebar-button grid! place-items-center w-[52px] h-[52px] rounded-full border-0! outline-none! shadow-none! cursor-pointer ${C.avatarWell} transition-[background-color,scale] duration-200 ease-out motion-reduce:transition-none active:scale-[.94] focus-visible:ring-2! focus-visible:ring-[#c084fc]/70!`}
+                    >
+                        <span className={`grid place-items-center w-[36px] h-[36px] rounded-full ${C.avatar} text-white text-[14px] font-bold`}>
+                            {userInitial}
+                        </span>
+                    </button>
+                </div>
+            </aside>
 
-                        {/* Profile Tab Trigger */}
-                        <div
-                            onClick={() => {
-                                setShowUserMenu(prev => !prev);
-                                setShowLocationMenu(false);
-                            }}
-                            className={`flex items-center gap-3 p-1.5 pr-4 bg-[#27272a] hover:bg-[#3f3f46] transition-all rounded-full cursor-pointer border ${showUserMenu ? "border-purple-500/50" : "border-transparent"
-                                }`}
-                        >
-                            <div className="w-9 h-9 rounded-full bg-gradient-to-tr from-[#a855f7] to-[#ec4899] flex items-center justify-center shrink-0 text-white font-bold text-[15px] shadow-sm">
-                                        {displayName?.charAt(0)?.toUpperCase() || "U"}
-                            </div>
-                            <div className="flex flex-col overflow-hidden text-left">
-                                <span className="text-[13px] font-semibold text-white truncate leading-tight">
-                                    {displayName}
+            {/* ── Label for a single link / the avatar ── */}
+            {tooltip && createPortal(
+                <div
+                    role="tooltip"
+                    className="no-print print:hidden fixed z-[46] -translate-y-1/2 pointer-events-none"
+                    style={{ top: tooltip.top, left: floatLeft }}
+                >
+                    <div
+                        key={tooltip.id}
+                        className={`motion-safe:animate-[rail-tooltip-in_160ms_cubic-bezier(0.16,1,0.3,1)_both] rounded-[12px] border ${C.border} ${C.surface} backdrop-blur-xl px-[12px] py-[8px] shadow-[0_12px_32px_rgba(0,0,0,.45)] whitespace-nowrap`}
+                    >
+                        <div className="text-[12px] font-medium text-white">{tooltip.label}</div>
+                        {tooltip.sub && <div className="mt-[2px] text-[11px] text-zinc-400">{tooltip.sub}</div>}
+                    </div>
+                </div>,
+                document.body
+            )}
+
+            {/* ── Sub-menu panel (portal, so the scrolling rail can't clip it) ── */}
+            {createPortal(
+                <div
+                    ref={panelRef}
+                    id={panelId}
+                    role="menu"
+                    aria-label={panelGroup?.label}
+                    inert={!panel.open}
+                    onMouseEnter={cancelClose}
+                    onMouseLeave={scheduleClose}
+                    onKeyDown={onPanelKeyDown}
+                    onBlur={onPanelBlur}
+                    style={{ top: panel.top, left: floatLeft }}
+                    className={[
+                        "no-print print:hidden fixed z-[45] w-[248px] rounded-[18px] p-[6px] border backdrop-blur-xl origin-top-left",
+                        C.border,
+                        C.surface,
+                        "shadow-[0_24px_60px_-12px_rgba(0,0,0,.65),inset_0_1px_0_rgba(255,255,255,.05)]",
+                        panel.follow ? "transition-[opacity,translate,scale,top]" : "transition-[opacity,translate,scale]",
+                        "motion-reduce:transition-none",
+                        panel.open
+                            ? `opacity-100 translate-x-0 scale-100 duration-200 ${EASE_OUT}`
+                            : "opacity-0 -translate-x-[8px] scale-[.97] duration-150 ease-in pointer-events-none",
+                    ].join(" ")}
+                >
+                    {panelGroup && (
+                        <>
+                            {/* Header */}
+                            <div className="flex items-center gap-[10px] h-[44px] px-[8px]">
+                                <span className="grid place-items-center w-[28px] h-[28px] shrink-0 rounded-[8px] bg-[#a855f7]/15">
+                                    <panelGroup.Icon size={15} className="text-[#c084fc]" aria-hidden="true" />
                                 </span>
-                                <span className="text-[11px] text-zinc-400 truncate">
-                                    {currentUser?.email || "admin@gmail.com"}
-                                </span>
+                                <span className="flex-1 min-w-0 truncate text-[13px] font-semibold text-white">{panelGroup.label}</span>
+                                <span className="text-[11px] tabular-nums text-zinc-500">{panelGroup.links.length}</span>
                             </div>
+                            <div className="h-px mx-[4px] mb-[6px] bg-gradient-to-r from-white/8 to-transparent" aria-hidden="true" />
+
+                            {/* Rows */}
+                            <div className="flex flex-col gap-[2px]">
+                                {panelGroup.links.map(({ to, label, Icon: RowIcon }, index) => {
+                                    const current = isRowCurrent(to, activePath);
+                                    return (
+                                        <Link
+                                            key={`${panel.openId}-${to}`}
+                                            to={to}
+                                            data-panel-row=""
+                                            role="menuitem"
+                                            aria-current={current ? "page" : undefined}
+                                            style={{ animationDelay: `${Math.min(index, 8) * 18}ms` }}
+                                            className={[
+                                                "group/row flex items-center gap-[12px] h-[36px] px-[10px] rounded-[10px] text-[13px] outline-none",
+                                                "motion-safe:animate-[rail-row-in_280ms_cubic-bezier(0.16,1,0.3,1)_both]",
+                                                "transition-colors duration-150 motion-reduce:transition-none",
+                                                current
+                                                    ? "bg-[#a855f7] text-white font-medium"
+                                                    : `text-zinc-400 hover:bg-[#27272a] hover:text-white focus-visible:bg-[#27272a] focus-visible:text-white`,
+                                            ].join(" ")}
+                                        >
+                                            <RowIcon
+                                                size={16}
+                                                aria-hidden="true"
+                                                className={`shrink-0 transition-colors duration-150 ${current ? "text-white" : "text-zinc-500 group-hover/row:text-zinc-200 group-focus-visible/row:text-zinc-200"}`}
+                                            />
+                                            <span className="flex-1 min-w-0 truncate">{label}</span>
+                                            {current ? (
+                                                <span className="w-[6px] h-[6px] shrink-0 rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,.8)]" aria-hidden="true" />
+                                            ) : (
+                                                <ChevronRight
+                                                    size={14}
+                                                    aria-hidden="true"
+                                                    className="shrink-0 text-zinc-400 opacity-0 -translate-x-[4px] transition-[opacity,translate] duration-200 motion-reduce:transition-none group-hover/row:opacity-100 group-hover/row:translate-x-0 group-focus-visible/row:opacity-100 group-focus-visible/row:translate-x-0"
+                                                />
+                                            )}
+                                        </Link>
+                                    );
+                                })}
+                            </div>
+                        </>
+                    )}
+                </div>,
+                document.body
+            )}
+
+            {/* ── Account menu (from the avatar) ── */}
+            {userMenu && createPortal(
+                <div
+                    ref={userMenuRef}
+                    role="menu"
+                    aria-label="Account"
+                    className={`no-print print:hidden fixed z-[46] w-[240px] rounded-[16px] border ${C.border} ${C.surface} backdrop-blur-xl p-[16px] text-white shadow-[0_24px_60px_-12px_rgba(0,0,0,.65),inset_0_1px_0_rgba(255,255,255,.05)] space-y-3 motion-safe:animate-[rail-tooltip-in_160ms_cubic-bezier(0.16,1,0.3,1)_both]`}
+                    style={{ bottom: userMenu.bottom, left: floatLeft }}
+                >
+                    <div className="pb-3 border-b border-zinc-800 flex items-center gap-3">
+                        <div className={`w-10 h-10 rounded-full ${C.avatar} flex items-center justify-center shrink-0 shadow-lg text-white font-bold text-lg`}>
+                            {userInitial}
+                        </div>
+                        <div className="flex flex-col overflow-hidden">
+                            <span className="text-sm font-bold text-white truncate">{displayName}</span>
+                            <span className="text-[11px] text-zinc-400 truncate">{displayEmail}</span>
+                            <span className="text-[11px] text-purple-400 capitalize font-medium">{userRoleLabel}</span>
                         </div>
                     </div>
-                </div>
-            </div>
-        </div>
-    )
-}
 
-export default Nav
+                    <button
+                        type="button"
+                        role="menuitem"
+                        onClick={handleLogout}
+                        className="sidebar-button w-full py-2.5 bg-red-600 hover:bg-red-700 active:scale-[0.99] text-white! font-semibold rounded-[12px] text-[12px] transition-colors flex! items-center justify-center gap-2 shadow-md! border-0! cursor-pointer"
+                    >
+                        <LogOut size={14} aria-hidden="true" />
+                        <span>Logout</span>
+                    </button>
+                </div>,
+                document.body
+            )}
+        </>
+    );
+};
 
-
-
-
-
-// import { IoPersonCircleOutline } from "react-icons/io5";
-
-
-
-
-
-
-
-
-
+export default Nav;

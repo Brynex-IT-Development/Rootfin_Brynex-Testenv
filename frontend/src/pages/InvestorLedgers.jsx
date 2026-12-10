@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowLeft, Plus, ChevronDown, ChevronRight } from "lucide-react";
+import { ArrowLeft, Plus, ChevronDown, ChevronRight, Pencil, Check, X } from "lucide-react";
 import baseUrl from "../api/api.js";
 import { useSidebar } from "../hooks/useSidebar.js";
 import useLedgerLocations from "../hooks/useLedgerLocations.js";
@@ -67,6 +67,156 @@ const FromExpenseNote = ({ category }) => (
     → {category}, on the expense date.
   </p>
 );
+
+const round2 = (n) => Math.round(n * 100) / 100;
+
+// Share Distribution row with a new Distribution Value: Investor Profit =
+// value x Capital %, and the balances count down from it (as the server does).
+const withDistributionValue = (row, value) => {
+  const profit = round2(((Number(value) || 0) * (Number(row.capitalPercent) || 0)) / 100);
+  let running = profit;
+  const payments = (row.payments || []).map((p) => {
+    running = round2(running - (Number(p.amount) || 0));
+    return { ...p, balance: running };
+  });
+  return {
+    ...row,
+    distributionValue: value,
+    investorProfit: profit,
+    payments,
+    balance: round2(profit - (Number(row.totalPaid) || 0)),
+  };
+};
+
+const distributionTotals = (rows) => {
+  const t = rows.reduce(
+    (acc, r) => {
+      acc.totalDistribution += Number(r.distributionValue) || 0;
+      acc.totalProfit += Number(r.investorProfit) || 0;
+      acc.totalPaid += Number(r.totalPaid) || 0;
+      acc.totalBalance += Number(r.balance) || 0;
+      return acc;
+    },
+    { totalDistribution: 0, totalProfit: 0, totalPaid: 0, totalBalance: 0 }
+  );
+  return Object.fromEntries(Object.entries(t).map(([k, v]) => [k, round2(v)]));
+};
+
+const iconButton =
+  "flex! items-center justify-center w-8 h-8 rounded-lg cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed";
+
+// Distribution Value cell: the amount, and a pencil that turns the cell into
+// an input. Enter or ✓ saves, Esc or ✕ cancels. Empty clears it to "Not set".
+const DistributionValueCell = ({ row, onSaved }) => {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState(null);
+  const isSet = row.distributionValue !== null && row.distributionValue !== undefined;
+
+  const startEdit = () => {
+    setDraft(isSet ? String(row.distributionValue) : "");
+    setSaveError(null);
+    setEditing(true);
+  };
+
+  const cancel = () => {
+    setEditing(false);
+    setSaveError(null);
+  };
+
+  const save = async () => {
+    const text = draft.trim();
+    const value = text === "" ? null : Number(text);
+    if (value !== null && (!Number.isFinite(value) || value < 0)) {
+      setSaveError("Enter an amount of 0 or more");
+      return;
+    }
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const res = await fetch(`${baseUrl.baseUrl}api/investors/${row._id}/distribution-value`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ distributionValue: value }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) throw new Error(json.message || `Could not save (${res.status})`);
+      onSaved(row._id, json.data?.distributionValue ?? null);
+      setEditing(false);
+    } catch (err) {
+      setSaveError(err.message || "Could not save");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (editing) {
+    return (
+      <div className="flex flex-col items-center gap-1">
+        <div className="flex items-center justify-center gap-1.5">
+          <input
+            type="number"
+            min="0"
+            step="0.01"
+            inputMode="decimal"
+            autoFocus
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") save();
+              if (e.key === "Escape") cancel();
+            }}
+            disabled={saving}
+            placeholder="Amount"
+            aria-label={`Distribution value for ${row.name}, ${row.storeName}`}
+            className="w-32 h-9 px-3 rounded-lg border border-[#9B48D7] bg-white text-sm text-right text-gray-900 focus:outline-none focus:ring-4 focus:ring-purple-500/10"
+          />
+          <button
+            type="button"
+            onClick={save}
+            disabled={saving}
+            title="Save"
+            aria-label="Save distribution value"
+            className={`${iconButton} bg-[#9B48D7] hover:bg-[#8B38C7] text-white`}
+          >
+            <Check size={16} />
+          </button>
+          <button
+            type="button"
+            onClick={cancel}
+            disabled={saving}
+            title="Cancel"
+            aria-label="Cancel"
+            className={`${iconButton} border border-gray-200 text-gray-600 hover:bg-gray-100`}
+          >
+            <X size={16} />
+          </button>
+        </div>
+        {saveError && <div className="text-[11px] text-red-600">{saveError}</div>}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex items-center justify-center gap-2">
+      {isSet ? (
+        <span className="font-medium text-gray-800">{formatCurrency(row.distributionValue)}</span>
+      ) : (
+        <span className="text-xs italic text-gray-400">Not set</span>
+      )}
+      <button
+        type="button"
+        onClick={startEdit}
+        title={isSet ? "Edit distribution value" : "Add distribution value"}
+        aria-label={isSet ? "Edit distribution value" : "Add distribution value"}
+        className={`${iconButton} text-[#9B48D7] hover:bg-purple-50`}
+      >
+        <Pencil size={14} />
+      </button>
+    </div>
+  );
+};
 
 const COLS = 9;
 const th ="py-3.5 px-3 text-center border-r border-white/10 last:border-r-0";
@@ -165,6 +315,18 @@ const InvestorLedgers = () => {
     if (hasFetched) fetchLedger(next);
   };
 
+  // A Distribution Value was saved: recompute that row in place. Only Share
+  // Distribution rows have `payments`, so a save that finishes after switching
+  // to Share Capital (same investor ids) changes nothing there.
+  const applyDistributionValue = (id, value) =>
+    setRows((prev) => prev.map((r) => (r._id === id && Array.isArray(r.payments) ? withDistributionValue(r, value) : r)));
+
+  // Share Distribution totals follow the rows, so they update right after an edit
+  const shownTotals = useMemo(
+    () => (tab === "distribution" ? distributionTotals(rows) : totals),
+    [tab, rows, totals]
+  );
+
   const toggleRow = (id) =>
     setExpanded((prev) => {
       const next = new Set(prev);
@@ -234,7 +396,7 @@ const InvestorLedgers = () => {
               ...base,
               type: "Investor",
               paymentDate: row.lastPaymentDate,
-              distributionValue: csvAmount(row.distributionValue),
+              distributionValue: row.distributionValue === null || row.distributionValue === undefined ? "" : csvAmount(row.distributionValue),
               capitalPercent: Number(row.capitalPercent) || 0,
               investorProfit: csvAmount(row.investorProfit),
               payment: csvAmount(row.totalPaid),
@@ -253,7 +415,7 @@ const InvestorLedgers = () => {
 
     const totalsRow = isCapital
       ? ["TOTAL", "", "", "", "", csvAmount(totals.totalInvestment), "", "", csvAmount(totals.totalWithdrawn), csvAmount(totals.totalBalance), ""]
-      : ["TOTAL", "", "", "", "", csvAmount(totals.totalDistribution), "", csvAmount(totals.totalProfit), csvAmount(totals.totalPaid), csvAmount(totals.totalBalance), ""];
+      : ["TOTAL", "", "", "", "", csvAmount(shownTotals.totalDistribution), "", csvAmount(shownTotals.totalProfit), csvAmount(shownTotals.totalPaid), csvAmount(shownTotals.totalBalance), ""];
 
     const f = fetchedWith || { dateFrom, dateTo, locCode, investorCode };
     const locName = locations.find((l) => String(l.locCode) === String(f.locCode))?.locName || f.locCode;
@@ -466,7 +628,7 @@ const InvestorLedgers = () => {
                     <th className={th}>Payment Date</th>
                     <th className={`${th} text-left!`}>Investor Details</th>
                     <th className={th}>Store/ Location</th>
-                    <th className={th} title="Same as the investment amount">Distribution Value</th>
+                    <th className={th} title="Amount distributed for this investor in this store. Use the pencil to set it.">Distribution Value</th>
                     <th className={th}>Capital (%)</th>
                     <th className={th} title="Distribution Value × Capital %">Investor Profit</th>
                     <th className={th}>Payment</th>
@@ -487,7 +649,9 @@ const InvestorLedgers = () => {
                               <td className={`${td} whitespace-nowrap text-gray-800`}>{formatDateDisplay(row.lastPaymentDate)}</td>
                               <td className={`${td} text-left!`}><InvestorCell row={row} /></td>
                               <td className={`${td} font-medium text-gray-900`}>{row.storeName}</td>
-                              <td className={`${td} font-medium text-gray-800`}>{formatCurrency(row.distributionValue)}</td>
+                              <td className={`${td} whitespace-nowrap`}>
+                                <DistributionValueCell row={row} onSaved={applyDistributionValue} />
+                              </td>
                               <td className={`${td} text-gray-800`}>{row.capitalPercent || 0}%</td>
                               <td className={`${td} font-medium text-gray-800`}>{formatCurrency(row.investorProfit)}</td>
                               <td className={`${td} font-medium text-gray-800`}>{formatCurrency(row.totalPaid)}</td>
@@ -526,11 +690,11 @@ const InvestorLedgers = () => {
                   <tfoot>
                     <tr className="bg-[#F3F4F6] text-gray-900 text-[13px] font-bold border-t border-gray-200">
                       <td className={`${td} text-left! pl-6 uppercase tracking-wider`} colSpan={4}>Total</td>
-                      <td className={td}>{formatCurrency(totals.totalDistribution)}</td>
+                      <td className={td}>{formatCurrency(shownTotals.totalDistribution)}</td>
                       <td className={td}></td>
-                      <td className={td}>{formatCurrency(totals.totalProfit)}</td>
-                      <td className={td}>{formatCurrency(totals.totalPaid)}</td>
-                      <td className={td}>{formatCurrency(totals.totalBalance)}</td>
+                      <td className={td}>{formatCurrency(shownTotals.totalProfit)}</td>
+                      <td className={td}>{formatCurrency(shownTotals.totalPaid)}</td>
+                      <td className={td}>{formatCurrency(shownTotals.totalBalance)}</td>
                     </tr>
                   </tfoot>
                 )}

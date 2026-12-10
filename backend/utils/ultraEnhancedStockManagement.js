@@ -548,6 +548,39 @@ const processStandaloneItemUltra = async (item, itemName, itemCode, warehouse, q
   }
 };
 
+/**
+ * Read-only: the stock an invoice line would be deducted from, found with the
+ * same item and warehouse matching updateStockOnInvoiceCreate uses.
+ *
+ * @returns {Promise<{ itemName: string, found: boolean, stockOnHand: number }>}
+ */
+export const getStockForInvoiceLine = async (item, warehouse) => {
+  const itemCode = item.itemCode || item.item || item.sku || 'Unknown';
+  const itemGroupId = item.itemData?.itemGroupId || item.itemGroupId;
+  const itemName = item.itemData?.itemName || item.itemData?.name || item.item || itemCode;
+  const itemSku = item.itemData?.sku || item.itemSku || itemCode;
+  const notFound = { itemName, found: false, stockOnHand: 0 };
+
+  let warehouseStocks = null;
+  try {
+    if (itemGroupId) {
+      const group = await ItemGroup.findById(itemGroupId).lean();
+      const index = group ? findItemInGroupUltra(group, item.itemData, itemName, itemSku, itemCode) : -1;
+      if (index !== -1) warehouseStocks = group.items[index].warehouseStocks;
+    } else if (item.itemData?._id) {
+      const shoeItem = await ShoeItem.findById(item.itemData._id).lean();
+      warehouseStocks = shoeItem?.warehouseStocks;
+    }
+  } catch (error) {
+    // A malformed id is an item we cannot find, not a server failure
+    if (error.name !== 'CastError') throw error;
+  }
+
+  const index = findWarehouseMatch(warehouseStocks, warehouse);
+  if (index === -1) return notFound;
+  return { itemName, found: true, stockOnHand: parseFloat(warehouseStocks[index].stockOnHand) || 0 };
+};
+
 // Export the ultra-enhanced function as the main function
 export const updateStockOnInvoiceCreate = updateStockOnInvoiceCreateUltra;
 

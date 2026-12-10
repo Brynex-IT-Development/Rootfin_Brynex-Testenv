@@ -72,13 +72,12 @@ import PaymentsMade from "./pages/PaymentsMade.jsx";
 import VendorCredits from "./pages/VendorCredits.jsx";
 import VendorCreditDetail from "./pages/VendorCreditDetail.jsx";
 import SalesReport from "./pages/SalesReport.jsx";
-import SalesByInvoiceReport from "./pages/SalesByInvoiceReport.jsx";
-import SalesByGroupReport from "./pages/SalesByGroupReport.jsx";
 import InventoryReport from "./pages/InventoryReport.jsx";
 import ReorderAlerts from "./pages/ReorderAlerts.jsx";
 import Income from "./pages/Income.jsx";
 import Expenses from "./pages/Expenses.jsx";
 import IncomeExpenseReport from "./pages/IncomeExpenseReport.jsx";
+import ExpenseCapReport from "./pages/ExpenseCapReport.jsx";
 import DirectIndirectExpenses from "./pages/DirectIndirectExpenses.jsx";
 import RecordExpenses from "./pages/RecordExpenses.jsx";
 import RentLedgers from "./pages/RentLedgers.jsx";
@@ -106,9 +105,11 @@ const App = () => {
   const canAccessRecordExpense = isAdminOrSuperAdmin || isFinancialHead;
   // Ledgers: only Admin, Super Admin and Financial Head
   const canAccessLedgers = isAdminOrSuperAdmin || isFinancialHead;
+  // Expense Cap Report: the roles that set expense limits, plus cluster managers for their stores
+  const canAccessExpenseCap = isAdminOrSuperAdmin || isFinancialHead || isClusterManager;
 
   // Allowed routes for cluster managers
-  const clusterAllowedRoutes = ["/datewisedaybook", "/BookingReport", "/RentOutReport", "/securityReport", "/Revenuereport", "/reports/income-expense", "/reports/inventory", "/reports/sales", "/reports/sales-by-invoice", "/reports/sales-by-group"];
+  const clusterAllowedRoutes = ["/datewisedaybook", "/BookingReport", "/RentOutReport", "/securityReport", "/Revenuereport", "/reports/income-expense", "/reports/expense-cap", "/reports/inventory", "/reports/sales", "/reports/sales-by-invoice", "/reports/sales-by-group"];
   const ClusterGuard = ({ children }) => {
     if (isClusterManager && !clusterAllowedRoutes.includes(location.pathname)) {
       return <Navigate to="/datewisedaybook" />;
@@ -136,6 +137,7 @@ const App = () => {
     "/securityReport",
     "/Revenuereport",
     "/reports/income-expense",
+    "/reports/expense-cap",
     "/reports/inventory",
     "/reports/sales",
     "/reports/sales-by-invoice",
@@ -240,7 +242,7 @@ const App = () => {
   return (
     <div className="">
       {currentuser && <Nav />} {/* Show Nav only if user is logged in */}
-      <div className="w-full min-w-0">
+      <div className="app-content w-full min-w-0">
         <FinancialHeadGuard>
           <Routes>
             {/* Login Route */}
@@ -354,11 +356,13 @@ const App = () => {
           <Route path="/purchase/vendors/:id" element={currentuser ? <PurchaseVendorDetail /> : <Navigate to="/login" />} />
 
           {/* Reports */}
-          <Route path="/reports/sales-by-invoice" element={currentuser ? <DaybookGuard><SalesByInvoiceReport /></DaybookGuard> : <Navigate to="/login" />} />
-          <Route path="/reports/sales-by-group" element={currentuser ? <DaybookGuard><SalesByGroupReport /></DaybookGuard> : <Navigate to="/login" />} />
+          {/* Sales by Invoice / Sales by Group now live inside the Sales Report */}
+          <Route path="/reports/sales-by-invoice" element={<Navigate to="/reports/sales?type=by-invoice" replace />} />
+          <Route path="/reports/sales-by-group" element={<Navigate to="/reports/sales?type=by-group" replace />} />
           <Route path="/reports/sales" element={currentuser ? <DaybookGuard><SalesReport /></DaybookGuard> : <Navigate to="/login" />} />
           <Route path="/reports/inventory" element={currentuser ? <DaybookGuard><InventoryReport /></DaybookGuard> : <Navigate to="/login" />} />
           <Route path="/reports/income-expense" element={currentuser ? <DaybookGuard><IncomeExpenseReport /></DaybookGuard> : <Navigate to="/login" />} />
+          <Route path="/reports/expense-cap" element={currentuser ? (canAccessExpenseCap ? <ExpenseCapReport /> : <Navigate to="/" replace />) : <Navigate to="/login" />} />
 
           {/* Reorder Alerts */}
           <Route path="/inventory/reorder-alerts" element={currentuser ? <DaybookGuard><ReorderAlerts /></DaybookGuard> : <Navigate to="/login" />} />

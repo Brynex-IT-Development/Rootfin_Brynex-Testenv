@@ -14,6 +14,7 @@ const AddNewStore = () => {
     const [address, setAddress] = useState("");
     const [phone, setPhone] = useState("");
     const [gst, setGst] = useState("");
+    const [bankName, setBankName] = useState("");
     const [power, setPower] = useState("normal");
     const [role, setRole] = useState("");
     const [allowedLocCodes, setAllowedLocCodes] = useState([]);
@@ -107,6 +108,7 @@ const AddNewStore = () => {
             address,
             phone,
             gst,
+            bankName: bankName.trim(),
             power,
             role: role || undefined,
             allowedLocCodes: role === "cluster_manager" ? allowedLocCodes : [],
@@ -137,6 +139,7 @@ const AddNewStore = () => {
                 setAddress("");
                 setPhone("");
                 setGst("");
+                setBankName("");
                 setPower("normal");
                 setRole("");
                 setAllowedLocCodes([]);
@@ -169,8 +172,8 @@ const AddNewStore = () => {
             {/* Form Section */}
             <div className="bg-white px-8 py-8">
                 <form onSubmit={handleSubmit} className="space-y-8">
-                    {/* Row 1: Store Name */}
-                    <div className="grid grid-cols-1 gap-8">
+                    {/* Row 1: Store Name & Bank Name */}
+                    <div className="grid grid-cols-2 gap-8">
                         <div>
                             <label className="block mb-2 text-sm font-medium text-gray-600 uppercase">
                                 Store Name *
@@ -182,6 +185,19 @@ const AddNewStore = () => {
                                 placeholder="e.g., G.MG Road"
                                 className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent outline-none"
                                 required
+                            />
+                        </div>
+
+                        <div>
+                            <label className="block mb-2 text-sm font-medium text-gray-600 uppercase">
+                                Bank Name
+                            </label>
+                            <input
+                                type="text"
+                                value={bankName}
+                                onChange={(e) => setBankName(e.target.value)}
+                                placeholder="e.g., HDFC Bank"
+                                className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent outline-none"
                             />
                         </div>
                     </div>
@@ -318,6 +334,7 @@ const AddNewStore = () => {
                                 setAddress("");
                                 setPhone("");
                                 setGst("");
+                                setBankName("");
                                 setPower("normal");
                                 setRole("");
                                 setAllowedLocCodes([]);
