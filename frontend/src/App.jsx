@@ -11,6 +11,7 @@ import SecurityReturn from "./pages/SecurityReturn";
 import SecurityPending from "./pages/SecurityPending";
 import Nav from "./components/Nav.jsx";
 import DaybookGuard from "./components/DaybookGuard";
+import AppVersion from "./components/AppVersion.jsx";
 import Login from "./pages/Login.jsx";
 import Security from "./pages/Security.jsx";
 import CloseReport from "./pages/CloseReport.jsx";
@@ -370,6 +371,7 @@ const App = () => {
         </Routes>
         </FinancialHeadGuard>
       </div>
+      <AppVersion />
     </div>
   );
 };
