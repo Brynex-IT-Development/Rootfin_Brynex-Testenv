@@ -1,6 +1,7 @@
 import { CSVLink } from "react-csv";
 import Headers from '../components/Header.jsx';
 import { customAlert } from '../utils/customAlert.jsx';
+import { formatRentalTime } from '../utils/rentalTime.js';
 import React, { useEffect, useMemo, useState, useRef, useCallback } from "react";
 import { customConfirm } from '../utils/customConfirm';
 import html2canvas from 'html2canvas-pro';
@@ -410,7 +411,7 @@ const DayBookInc = () => {
             return {
                 ...transaction,
                 date: transaction?.bookingDate || null,
-                time: transaction?.time || transaction?.bookingTime || (transaction?.createdAt ? new Date(transaction.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true }).toLowerCase() : (transaction?.bookingDate && transaction.bookingDate.includes("T") ? new Date(transaction.bookingDate).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true }).toLowerCase() : "10:34 am")),
+                time: transaction?.time || transaction?.bookingTime || (transaction?.createdAt ? new Date(transaction.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true }).toLowerCase() : formatRentalTime(transaction?.bookingDate, { utc: true })),
                 customerName: transaction?.customerName || transaction?.customer || "Customer",
                 bookingCashAmount,
                 bookingBankAmount,
@@ -446,7 +447,7 @@ const DayBookInc = () => {
             return {
                 ...transaction,
                 date: transaction?.rentOutDate ?? "",
-                time: transaction?.time || transaction?.rentOutTime || (transaction?.createdAt ? new Date(transaction.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true }).toLowerCase() : (transaction?.rentOutDate && transaction.rentOutDate.includes("T") ? new Date(transaction.rentOutDate).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true }).toLowerCase() : "10:34 am")),
+                time: transaction?.time || transaction?.rentOutTime || (transaction?.createdAt ? new Date(transaction.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true }).toLowerCase() : formatRentalTime(transaction?.rentOutDate)),
                 customerName: transaction?.customerName || transaction?.customer || "Customer",
                 rentoutCashAmount,
                 rentoutBankAmount,
@@ -485,7 +486,7 @@ const DayBookInc = () => {
             return {
                 ...transaction,
                 date: transaction?.returnedDate || null,
-                time: transaction?.time || transaction?.returnedTime || (transaction?.createdAt ? new Date(transaction.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true }).toLowerCase() : (transaction?.returnedDate && transaction.returnedDate.includes("T") ? new Date(transaction.returnedDate).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true }).toLowerCase() : "10:34 am")),
+                time: transaction?.time || transaction?.returnedTime || (transaction?.createdAt ? new Date(transaction.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true }).toLowerCase() : formatRentalTime(transaction?.returnedDate, { utc: true })),
                 customerName: transaction?.customerName || transaction?.customer || "Customer",
                 returnBankAmount,
                 returnCashAmount,
@@ -521,7 +522,7 @@ const DayBookInc = () => {
             return {
                 ...transaction,
                 date: transaction.cancelDate,
-                time: transaction?.time || transaction?.cancelTime || (transaction?.createdAt ? new Date(transaction.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true }).toLowerCase() : (transaction?.cancelDate && transaction.cancelDate.includes("T") ? new Date(transaction.cancelDate).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true }).toLowerCase() : "10:34 am")),
+                time: transaction?.time || transaction?.cancelTime || (transaction?.createdAt ? new Date(transaction.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true }).toLowerCase() : formatRentalTime(transaction?.cancelDate, { utc: true })),
                 customerName: transaction?.customerName || transaction?.customer || "Customer",
                 Category: "Cancel",
                 SubCategory: "cancellation Refund",
@@ -582,7 +583,7 @@ const DayBookInc = () => {
                 ...transaction,
                 locCode: currentusers?.locCode,
                 date: transaction.date ? transaction.date.split("T")[0] : transaction.date,
-                time: transaction.time || (transaction.createdAt ? new Date(transaction.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true }).toLowerCase() : (transaction.date && transaction.date.includes("T") ? new Date(transaction.date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true }).toLowerCase() : "10:34 am")),
+                time: transaction.time || (transaction.createdAt ? new Date(transaction.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true }).toLowerCase() : (transaction.date && transaction.date.includes("T") ? new Date(transaction.date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true }).toLowerCase() : "")),
                 Category: inferType(transaction),
                 SubCategory: subCatLabel,
                 invoiceNo: transaction.invoiceNo || transaction.invoiceNumber || transaction.invoiceId || transaction.locCode,

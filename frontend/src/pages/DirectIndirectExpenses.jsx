@@ -19,7 +19,8 @@ import {
   CalendarDays,
   ArrowLeftRight,
   Zap,
-  Landmark
+  Landmark,
+  FileCheck
 } from "lucide-react";
 import { BsBank2 } from "react-icons/bs";
 import { MdCurrencyRupee } from "react-icons/md";
@@ -338,13 +339,14 @@ const BANK_ACCOUNTS = [
   "IDFC First Bank",
 ].map(toBankOption);
 
-// NEFT / IMPS / RTGS: how a Bank payment was sent. Offered once a bank account
+// NEFT / IMPS / RTGS / CHEQUE: how a Bank payment was sent. Offered once a bank account
 // is picked; the expense is still saved as a Bank payment (amount in the bank
 // column, so every report counts it as bank) with the type in `transferMode`.
 const BANK_TRANSFER_MODES = [
   { id: "NEFT", Icon: ArrowLeftRight },
   { id: "IMPS", Icon: Zap },
   { id: "RTGS", Icon: Landmark },
+  { id: "CHEQUE", Icon: FileCheck },
 ];
 
 const DirectIndirectExpenses = ({ initialType = "direct" }) => {
@@ -674,7 +676,7 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
   const [bankAmount, setBankAmount] = useState("");
   const [upiAmount, setUpiAmount] = useState("");
   const [bankAccount, setBankAccount] = useState("");
-  // NEFT / IMPS / RTGS ("" = not picked): shown once a bank account is chosen for a Bank payment
+  // NEFT / IMPS / RTGS / CHEQUE ("" = not picked): shown once a bank account is chosen for a Bank payment
   const [transferMode, setTransferMode] = useState("");
   const showTransferModes = paymentMethod === "bank" && !splitPayment && !!bankAccount;
   
@@ -1500,7 +1502,7 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
               </div>
             )}
 
-            {/* NEFT / IMPS / RTGS - shown once a bank account is picked for a Bank payment */}
+            {/* NEFT / IMPS / RTGS / CHEQUE - shown once a bank account is picked for a Bank payment */}
             {showTransferModes && (
               <div className="mt-4">
                 <label className="block text-xs font-semibold text-gray-700 tracking-wide mb-2 uppercase">
