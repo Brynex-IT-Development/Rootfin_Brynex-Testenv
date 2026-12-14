@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import SingleImageUpload from "../components/SingleImageUpload";
 import { IMAGE_CONFIG } from "../utils/imageUpload";
 import baseUrl from "../api/api";
@@ -8,6 +8,7 @@ import { ChevronDown } from "lucide-react";
 import { useSidebar } from "../hooks/useSidebar.js";
 import AssignTargetModal from "../components/AssignTargetModal.jsx";
 import { STORE_EXPENSE_CATEGORIES as baseExpenseCats } from "../data/expenseCategories.js";
+import { BANK_ACCOUNTS, BANK_TRANSFER_MODES, fetchBankAccountOptions } from "../data/bankAccounts.js";
 
 const Expenses = () => {
   const isSidebarOpen = useSidebar();
@@ -60,9 +61,21 @@ const Expenses = () => {
   const [cashAmount, setCashAmount] = useState("");
   const [bankAmount, setBankAmount] = useState("");
   const [upiAmount, setUpiAmount] = useState("");
+  // Cash to Bank paid by Bank: which bank account, and how it was sent (NEFT / IMPS / RTGS / CHEQUE, optional)
+  const [bankAccountList, setBankAccountList] = useState(BANK_ACCOUNTS);
+  const [bankAccount, setBankAccount] = useState("");
+  const [transferMode, setTransferMode] = useState("");
   const [attachmentFile, setAttachmentFile] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isTargetModalOpen, setIsTargetModalOpen] = useState(false);
+
+  const isCashToBank = selectedCategory.value === "bulk amount transfer";
+  const showBankAccount = isCashToBank && paymentMethod === "bank" && !splitPayment;
+  const showTransferModes = showBankAccount && !!bankAccount;
+
+  useEffect(() => {
+    fetchBankAccountOptions().then((options) => { if (options) setBankAccountList(options); });
+  }, []);
 
   const handleCategoryChange = (val) => {
     const cat = cats.find(c => c.value === val);
@@ -70,6 +83,8 @@ const Expenses = () => {
     if (cat.value === "bulk amount transfer") {
       setPaymentMethod("cash");
       setSplitPayment(false);
+      setBankAccount("");
+      setTransferMode("");
     }
     const firstSub = cat.subs?.[0] || "";
     setSubCategory(firstSub);
@@ -93,6 +108,7 @@ const Expenses = () => {
     }
     if (!amount || parseFloat(amount) <= 0) { alert("Please enter a valid amount."); setIsSubmitting(false); return; }
     if (!remark.trim()) { alert("Please enter a remark."); setIsSubmitting(false); return; }
+    if (showBankAccount && !bankAccount) { alert("Please select a Bank Account."); setIsSubmitting(false); return; }
     if (!attachmentFile) { alert("Attachment is required for Expense."); setIsSubmitting(false); return; }
 
     const data = {
@@ -107,6 +123,8 @@ const Expenses = () => {
       bank: splitPayment ? `-${bankAmount || "0"}` : paymentMethod === "bank" ? `-${amount}` : "0",
       upi:  splitPayment ? `-${upiAmount  || "0"}` : paymentMethod === "upi"  ? `-${amount}` : "0",
       paymentMethod: splitPayment ? "split" : paymentMethod,
+      bankAccount: showBankAccount ? bankAccount : "",
+      transferMode: showTransferModes ? transferMode : "",
       date: new Date().toISOString().split("T")[0],
       attachment: attachmentFile?.base64 || null,
     };
@@ -121,6 +139,7 @@ const Expenses = () => {
         alert("Expense recorded successfully!");
         setAmount(""); setCashAmount(""); setBankAmount(""); setUpiAmount("");
         setRemark(""); setAttachmentFile(null); setSubCategory(selectedCategory.subs?.[0] || "");
+        setBankAccount(""); setTransferMode("");
       }
     } catch { alert("Failed to create transaction."); }
     finally { setIsSubmitting(false); }
@@ -130,6 +149,7 @@ const Expenses = () => {
     setAmount(""); setRemark(""); setAttachmentFile(null);
     setSubCategory(cats[0].subs?.[0] || ""); setCashAmount(""); setBankAmount(""); setUpiAmount("");
     setPaymentMethod("cash"); setSplitPayment(false);
+    setBankAccount(""); setTransferMode("");
     setSelectedCategory(cats[0]);
   };
 
@@ -252,8 +272,10 @@ const Expenses = () => {
               <div className="flex flex-wrap items-center gap-4">
                 {[
                   { id: "cash", label: "Cash", icon: <MdCurrencyRupee size={18} /> },
-                  ...(selectedCategory.value !== "bulk amount transfer" && canSelectStore ? [
+                  ...(canSelectStore ? [
                     { id: "bank", label: "Bank", icon: <BsBank2 size={16} /> },
+                  ] : []),
+                  ...(!isCashToBank && canSelectStore ? [
                     { id: "upi",  label: "UPI",  icon: <span className="font-bold italic text-sm">UPI</span> },
                   ] : []),
                 ].map(({ id, label, icon }) => {
@@ -265,7 +287,7 @@ const Expenses = () => {
                         name="paymentMethod"
                         value={id}
                         checked={active}
-                        onChange={() => { setPaymentMethod(id); setSplitPayment(false); }}
+                        onChange={() => { setPaymentMethod(id); setSplitPayment(false); setTransferMode(""); }}
                         className="w-4 h-4 accent-[#a855f7]"
                       />
                       <span className="flex items-center gap-1.5 text-[14px] font-medium">
@@ -274,7 +296,7 @@ const Expenses = () => {
                     </label>
                   );
                 })}
-                {selectedCategory.value !== "bulk amount transfer" && canSelectStore && (
+                {!isCashToBank && canSelectStore && (
                   <label className={`flex items-center gap-2 px-4 py-2.5 rounded-xl border ${splitPayment ? 'border-[#a855f7] bg-[#faf5ff] text-[#9333ea]' : 'border-gray-200 bg-white text-gray-600'} cursor-pointer select-none transition-colors`}>
                     <input type="checkbox" checked={splitPayment} onChange={() => setSplitPayment(!splitPayment)}
                       className="w-4 h-4 accent-[#a855f7]" />
@@ -282,6 +304,58 @@ const Expenses = () => {
                   </label>
                 )}
               </div>
+
+              {/* Bank Account - shown when Cash to Bank is paid by Bank */}
+              {showBankAccount && (
+                <div className="mt-4">
+                  <label className="block text-[11px] font-semibold uppercase text-gray-500 mb-2">
+                    Bank Account <span className="text-red-500">*</span>
+                  </label>
+                  <div className="relative w-full md:w-1/2">
+                    <BsBank2 size={16} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-gray-400" />
+                    <select
+                      value={bankAccount}
+                      onChange={e => { setBankAccount(e.target.value); if (!e.target.value) setTransferMode(""); }}
+                      className="w-full appearance-none rounded-xl border border-gray-200 bg-white pl-11 pr-10 py-3 text-[15px] text-gray-900 focus:outline-none focus:border-[#a855f7] focus:ring-1 focus:ring-[#a855f7] cursor-pointer"
+                    >
+                      <option value="">Select Bank Account</option>
+                      {bankAccountList.map(b => (
+                        <option key={b.value} value={b.value}>{b.label}</option>
+                      ))}
+                    </select>
+                    <ChevronDown size={18} className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-gray-400" />
+                  </div>
+                </div>
+              )}
+
+              {/* NEFT / IMPS / RTGS / CHEQUE - shown once a bank account is picked */}
+              {showTransferModes && (
+                <div className="mt-4">
+                  <label className="block text-[11px] font-semibold uppercase text-gray-500 mb-2">
+                    Transfer Type <span className="text-gray-400 font-normal normal-case">(Optional)</span>
+                  </label>
+                  <div className="flex flex-wrap items-center gap-3">
+                    {BANK_TRANSFER_MODES.map(({ id, Icon }) => {
+                      const active = transferMode === id;
+                      return (
+                        <label key={id} className={`flex items-center gap-2 px-4 py-2.5 rounded-xl border ${active ? 'border-[#a855f7] bg-[#faf5ff] text-[#9333ea]' : 'border-gray-200 bg-white text-gray-600'} cursor-pointer select-none transition-colors`}>
+                          <input
+                            type="checkbox"
+                            name="transferMode"
+                            value={id}
+                            checked={active}
+                            onChange={() => setTransferMode(active ? "" : id)}
+                            className="w-4 h-4 accent-[#a855f7]"
+                          />
+                          <span className="flex items-center gap-1.5 text-[14px] font-medium">
+                            <Icon size={16} /> {id}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {splitPayment && (
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">

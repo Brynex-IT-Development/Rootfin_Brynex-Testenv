@@ -16,16 +16,17 @@ import {
   Lock,
   Plus,
   User,
-  CalendarDays,
-  ArrowLeftRight,
-  Zap,
-  Landmark,
-  FileCheck
+  CalendarDays
 } from "lucide-react";
 import { BsBank2 } from "react-icons/bs";
 import { MdCurrencyRupee } from "react-icons/md";
 import { useSidebar } from "../hooks/useSidebar.js";
 import useVendors from "../hooks/useVendors.js";
+import {
+  BANK_ACCOUNTS,
+  BANK_TRANSFER_MODES,
+  fetchBankAccountOptions,
+} from "../data/bankAccounts.js";
 import {
   IMAGE_CONFIG,
   processImageFiles,
@@ -312,43 +313,6 @@ const vendorLocations = [
   { locName: "Office", locCode: "102" },
 ];
 
-// Bank names written in capitals (HDFC, not Hdfc)
-const ACRONYM_BANKS = new Set(["hdfc", "idfc", "icici", "sbi", "idbi", "rbl", "pnb", "uco", "bob", "hsbc", "dbs", "csb", "dcb"]);
-
-// What the dropdown shows for a bank account: the bank's name and the account's
-// last digits, without the account's tag (SG, ED, DS, Statutory...):
-// "Hdfc SG **0420" -> "HDFC **0420". An account with no number keeps its name.
-// The full name is still what's saved with the expense.
-const bankAccountLabel = (name) => {
-  const text = String(name || "").trim();
-  const [first = "", ...rest] = text.split(/\s+/);
-  const bank = ACRONYM_BANKS.has(first.toLowerCase()) ? first.toUpperCase() : first;
-  const digits = text.match(/\*+\s*\d+/)?.[0].replace(/\s+/g, "");
-  return digits ? `${bank} ${digits}` : [bank, ...rest].join(" ");
-};
-const toBankOption = (name) => ({ value: name, label: bankAccountLabel(name) });
-
-const BANK_ACCOUNTS = [
-  "Hdfc SG **0420",
-  "Hdfc ZR **9637",
-  "Hdfc Statutory **9726",
-  "Federal ED **8633",
-  "Federal MG **9433",
-  "Federal DS **8575",
-  "Federal Rootments",
-  "IDFC First Bank",
-].map(toBankOption);
-
-// NEFT / IMPS / RTGS / CHEQUE: how a Bank payment was sent. Offered once a bank account
-// is picked; the expense is still saved as a Bank payment (amount in the bank
-// column, so every report counts it as bank) with the type in `transferMode`.
-const BANK_TRANSFER_MODES = [
-  { id: "NEFT", Icon: ArrowLeftRight },
-  { id: "IMPS", Icon: Zap },
-  { id: "RTGS", Icon: Landmark },
-  { id: "CHEQUE", Icon: FileCheck },
-];
-
 const DirectIndirectExpenses = ({ initialType = "direct" }) => {
   const isSidebarOpen = useSidebar();
   const location = useLocation();
@@ -498,18 +462,8 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
 
   // Fetch Bank Accounts from backend
   const fetchBankAccounts = async () => {
-    try {
-      const res = await fetch(`${baseUrl.baseUrl}api/bank-accounts`);
-      if (res.ok) {
-        const json = await res.json();
-        const list = json.data || [];
-        if (list.length > 0) {
-          setBankAccountList(list.map((b) => toBankOption(b.name)));
-        }
-      }
-    } catch (err) {
-      console.warn("Could not fetch bank accounts, using fallback defaults:", err);
-    }
+    const options = await fetchBankAccountOptions();
+    if (options) setBankAccountList(options);
   };
 
   useEffect(() => {
