@@ -433,6 +433,19 @@ const stockShortageResponse = (res, shortages) =>
     shortages,
   });
 
+// An item may appear on only one row of an adjustment (the form enforces this
+// too); returns the name of the first item found on a second row, or null.
+const findDuplicateAdjustmentItem = (items) => {
+  const seen = new Set();
+  for (const item of items || []) {
+    if (!item || !item.itemName) continue;
+    const key = adjustmentItemKey(item);
+    if (seen.has(key)) return item.itemName;
+    seen.add(key);
+  }
+  return null;
+};
+
 // Create a new inventory adjustment
 export const createInventoryAdjustment = async (req, res) => {
   try {
@@ -526,6 +539,11 @@ export const createInventoryAdjustment = async (req, res) => {
 
     if (!Array.isArray(adjustmentData.items) || adjustmentData.items.length === 0) {
       return res.status(400).json({ message: "At least one item is required" });
+    }
+
+    const duplicateItem = findDuplicateAdjustmentItem(adjustmentData.items);
+    if (duplicateItem) {
+      return res.status(400).json({ message: `"${duplicateItem}" is added more than once. Each item can appear on only one row.` });
     }
 
     // Refuse to take any item below zero, totalling every row that holds it
@@ -831,6 +849,13 @@ export const updateInventoryAdjustment = async (req, res) => {
     }
 
     // Claim the approval atomically: only one request can move a pending adjustment to adjusted
+    // Checked before the approval lock is taken, so a rejected update never leaves the lock set
+    if (adjustmentData.items) {
+      const duplicateItem = findDuplicateAdjustmentItem(adjustmentData.items);
+      if (duplicateItem) {
+        return res.status(400).json({ message: `"${duplicateItem}" is added more than once. Each item can appear on only one row.` });
+      }
+    }
     const isApproving = oldStatus === "pending_approval" && newStatus === "adjusted";
     if (isApproving) {
       const claimed = await InventoryAdjustment.findOneAndUpdate(

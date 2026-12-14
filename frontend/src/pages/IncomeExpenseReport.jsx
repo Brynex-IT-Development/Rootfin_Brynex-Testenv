@@ -11,6 +11,22 @@ const TWS_BASE = "https://rentalapi.rootments.live/api/GetBooking";
 const fmt = (n) =>
   new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 2 }).format(n || 0);
 
+// TWS gives one cash/razorpay/bank/UPI split for the whole RentOut payment, which covers both
+// the security deposit and the balance payable. Share each part across the modes in the same
+// ratio the customer paid, so each part keeps its own total and the modes are not counted twice.
+const PAYMENT_MODES = ["cash", "rbl", "bank", "upi"];
+const round2 = (n) => Math.round(n * 100) / 100;
+const splitAmountByModes = (amount, paid) => {
+  const paidTotal = PAYMENT_MODES.reduce((s, m) => s + (paid[m] || 0), 0);
+  if (!amount || paidTotal <= 0) return { cash: amount || 0, rbl: 0, bank: 0, upi: 0 };
+  const split = {};
+  PAYMENT_MODES.forEach(m => { split[m] = round2(amount * (paid[m] || 0) / paidTotal); });
+  // Put the rounding leftover on the largest mode so the parts add up to amount exactly
+  const largest = PAYMENT_MODES.reduce((a, b) => (Math.abs(split[b]) > Math.abs(split[a]) ? b : a));
+  split[largest] = round2(split[largest] + amount - PAYMENT_MODES.reduce((s, m) => s + split[m], 0));
+  return split;
+};
+
 const today = () => new Date().toISOString().slice(0, 10);
 const firstOfMonth = () => {
   const d = new Date();
@@ -530,16 +546,17 @@ export default function IncomeExpenseReport() {
           const security = Number(item.securityAmount || 0);
           const advance = Number(item.advanceAmount || 0);
           const balancePayable = Number(item.invoiceAmount || 0) - advance;
-          const cash = Number(item.rentoutCashAmount || 0);
-          const rbl = Number(item.rblRazorPay || 0);
-          const bank = Number(item.rentoutBankAmount || 0);
-          const upi = Number(item.rentoutUPIAmount || 0);
+          const paid = {
+            cash: Number(item.rentoutCashAmount || 0),
+            rbl: Number(item.rblRazorPay || 0),
+            bank: Number(item.rentoutBankAmount || 0),
+            upi: Number(item.rentoutUPIAmount || 0),
+          };
           const base = {
             date: (item.rentOutDate || "").split("T")[0],
             invoiceNo: item.invoiceNo,
             customerName: item.customerName || "",
             locCode: item.locCode || locCode,
-            cash, rbl, bank, upi,
           };
 
           // Returnable Income (Security received on RentOut)
@@ -549,7 +566,7 @@ export default function IncomeExpenseReport() {
               category: "Returnable Income",
               subCategory: "Returnable Income",
               amount: security,
-              cash: security,
+              ...splitAmountByModes(security, paid),
             });
           }
 
@@ -559,7 +576,7 @@ export default function IncomeExpenseReport() {
             category: "RentOut",
             subCategory: "Balance Payable",
             amount: balancePayable,
-            cash: balancePayable,
+            ...splitAmountByModes(balancePayable, paid),
           });
         });
 
@@ -743,23 +760,17 @@ export default function IncomeExpenseReport() {
       if (!map[cat]) map[cat] = { subCategories: {}, cash: 0, rbl: 0, bank: 0, upi: 0 };
       if (!map[cat].subCategories[sub]) map[cat].subCategories[sub] = { transactions: [], cash: 0, rbl: 0, bank: 0, upi: 0 };
 
-      const isRentOutOrReturnable = cat === "RentOut" || cat === "Returnable Income";
       const subG = map[cat].subCategories[sub];
       subG.transactions.push(t);
 
-      if (isRentOutOrReturnable) {
-        subG.cash += t.amount || 0;
-        map[cat].cash += t.amount || 0;
-      } else {
-        subG.cash += t.cash || 0;
-        subG.rbl += t.rbl || 0;
-        subG.bank += t.bank || 0;
-        subG.upi += t.upi || 0;
-        map[cat].cash += t.cash || 0;
-        map[cat].rbl += t.rbl || 0;
-        map[cat].bank += t.bank || 0;
-        map[cat].upi += t.upi || 0;
-      }
+      subG.cash += t.cash || 0;
+      subG.rbl += t.rbl || 0;
+      subG.bank += t.bank || 0;
+      subG.upi += t.upi || 0;
+      map[cat].cash += t.cash || 0;
+      map[cat].rbl += t.rbl || 0;
+      map[cat].bank += t.bank || 0;
+      map[cat].upi += t.upi || 0;
     });
     return map;
   };
@@ -907,9 +918,7 @@ export default function IncomeExpenseReport() {
       Object.keys(g.subCategories).forEach(sub => {
         const sg = g.subCategories[sub];
         sg.transactions.forEach(t => {
-          const isRentOut = cat === "RentOut";
-          const tCash = isRentOut ? (t.amount || 0) : (t.cash || 0);
-          const tTotal = tCash + (isRentOut ? 0 : (t.rbl || 0) + (t.bank || 0) + (t.upi || 0));
+          const tTotal = (t.cash || 0) + (t.rbl || 0) + (t.bank || 0) + (t.upi || 0);
           rows.push([
             "INCOME",
             t.date || "",
@@ -917,10 +926,10 @@ export default function IncomeExpenseReport() {
             t.customerName || t.invoiceNo || "",
             t.remark || "",
             getBranchName(t.locCode),
-            tCash,
-            isRentOut ? 0 : t.rbl || 0,
-            isRentOut ? 0 : t.bank || 0,
-            isRentOut ? 0 : t.upi || 0,
+            t.cash || 0,
+            t.rbl || 0,
+            t.bank || 0,
+            t.upi || 0,
             tTotal
           ]);
         });
@@ -940,11 +949,11 @@ export default function IncomeExpenseReport() {
             t.customerName || t.invoiceNo || "",
             t.remark || "",
             getBranchName(t.locCode),
-            t.amount || 0,
-            0,
-            0,
-            0,
-            t.amount || 0
+            t.cash || 0,
+            t.rbl || 0,
+            t.bank || 0,
+            t.upi || 0,
+            (t.cash || 0) + (t.rbl || 0) + (t.bank || 0) + (t.upi || 0)
           ]);
         });
       });
@@ -1080,7 +1089,11 @@ export default function IncomeExpenseReport() {
           <div style="font-size: 11px; font-weight: 700; color: #475569; text-transform: uppercase;">Returnable Income</div>
           <div style="font-size: 18px; font-weight: 800; color: #0f172a; margin: 4px 0 8px 0;">${fmt(retTotal)}</div>
           <div style="font-size: 10px; color: #64748b; border-top: 1px solid #f1f5f9; padding-top: 6px;">
-            Total returnable income held
+            <div>Cash: <strong>${fmt(retTotals.cash)}</strong></div>
+            <div>Razorpay: <strong>${fmt(retTotals.rbl)}</strong></div>
+            <div>Card: <strong>${fmt(retTotals.bank)}</strong></div>
+            <div>UPI: <strong>${fmt(retTotals.upi)}</strong></div>
+            <div>Bank + UPI: <strong>${fmt(bankUpi(retTotals))}</strong></div>
           </div>
         </div>
 
@@ -1222,10 +1235,9 @@ export default function IncomeExpenseReport() {
     const dateStr = t.date
       ? new Date(t.date).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
       : "-";
-    const isRentOutOrReturnable = cat === "RentOut" || cat === "Returnable Income";
     const isIncentiveCat = (cat || "").toLowerCase() === "incentive";
-    const tCash = isRentOutOrReturnable ? (t.amount || 0) : (t.cash || 0);
-    const tTotal = tCash + (isRentOutOrReturnable ? 0 : (t.rbl || 0) + (t.bank || 0) + (t.upi || 0));
+    const tCash = t.cash || 0;
+    const tTotal = tCash + (t.rbl || 0) + (t.bank || 0) + (t.upi || 0);
 
     return (
       <tr key={`${keyPrefix}-tx-${i}`} className="bg-white hover:bg-slate-50/60 border-b border-slate-50 text-xs">
@@ -1243,30 +1255,29 @@ export default function IncomeExpenseReport() {
           </td>
         )}
         <td className="px-4 py-2.5 text-right text-gray-600 font-mono italic">
-          {!isRentOutOrReturnable && t.rbl !== 0 ? fmt(Math.abs(t.rbl)) : "-"}
+          {t.rbl ? fmt(Math.abs(t.rbl)) : "-"}
         </td>
         <td className="px-4 py-2.5 text-right text-gray-600 font-mono italic">
           {tCash !== 0 ? fmt(Math.abs(tCash)) : "-"}
         </td>
         <td className="px-4 py-2.5 text-right text-gray-600 font-mono italic">
-          {!isRentOutOrReturnable && t.bank !== 0 ? fmt(Math.abs(t.bank)) : "-"}
+          {t.bank ? fmt(Math.abs(t.bank)) : "-"}
         </td>
         <td className="px-4 py-2.5 text-right text-gray-600 font-mono italic">
-          {!isRentOutOrReturnable && t.upi !== 0 ? fmt(Math.abs(t.upi)) : "-"}
+          {t.upi ? fmt(Math.abs(t.upi)) : "-"}
         </td>
         <td className="px-4 py-2.5 text-right text-gray-600 font-mono italic">
-          {!isRentOutOrReturnable && bankUpi(t) !== 0 ? fmt(Math.abs(bankUpi(t))) : "-"}
+          {bankUpi(t) ? fmt(Math.abs(bankUpi(t))) : "-"}
         </td>
         <td className="px-4 py-2.5 text-right text-gray-800 font-mono font-bold italic">
-          {isRentOutOrReturnable ? fmt(Math.abs(tCash)) : fmt(Math.abs(tTotal))}
+          {fmt(Math.abs(tTotal))}
         </td>
       </tr>
     );
   };
 
   // Groups an array of transactions by branch (locCode) with sub-totals
-  const groupTxByBranch = (transactions, cat) => {
-    const isRentOutOrReturnable = cat === "RentOut" || cat === "Returnable Income";
+  const groupTxByBranch = (transactions) => {
     const branchMap = {};
 
     transactions.forEach(t => {
@@ -1285,14 +1296,10 @@ export default function IncomeExpenseReport() {
       const b = branchMap[bKey];
       b.transactions.push(t);
 
-      if (isRentOutOrReturnable) {
-        b.cash += t.amount || 0;
-      } else {
-        b.cash += t.cash || 0;
-        b.rbl += t.rbl || 0;
-        b.bank += t.bank || 0;
-        b.upi += t.upi || 0;
-      }
+      b.cash += t.cash || 0;
+      b.rbl += t.rbl || 0;
+      b.bank += t.bank || 0;
+      b.upi += t.upi || 0;
     });
 
     return Object.values(branchMap)
@@ -1324,7 +1331,7 @@ export default function IncomeExpenseReport() {
 
       // Collect all transactions directly under this category
       const transactions = Object.values(g.subCategories).flatMap(sg => sg.transactions);
-      const branchGroups = groupTxByBranch(transactions, cat);
+      const branchGroups = groupTxByBranch(transactions);
 
       return (
         <tbody key={catKey} className="border-b border-gray-100">
@@ -1361,7 +1368,7 @@ export default function IncomeExpenseReport() {
                   const subKey = `${catKey}-${sub}`;
                   const isSubExp = !!expanded[subKey];
                   const subTotal = sg.cash + sg.rbl + sg.bank + sg.upi;
-                  const subBranchGroups = showBranch ? groupTxByBranch(sg.transactions, cat) : [];
+                  const subBranchGroups = showBranch ? groupTxByBranch(sg.transactions) : [];
 
                   return (
                     <React.Fragment key={subKey}>
@@ -1776,7 +1783,28 @@ export default function IncomeExpenseReport() {
                 <h3 className="text-[32px] leading-none font-bold text-gray-900 mb-5">{fmt(retTotal)}</h3>
               </div>
               <div className="border-t border-gray-100 pt-3">
-                <p className="text-[13px] text-gray-500">Total returnable income held</p>
+                <div className="space-y-2">
+                  <div className="flex justify-between text-[13px] text-gray-500">
+                    <span>Cash :</span>
+                    <strong className="text-gray-800">{fmt(retTotals.cash)}</strong>
+                  </div>
+                  <div className="flex justify-between text-[13px] text-gray-500">
+                    <span>Razorpay :</span>
+                    <strong className="text-gray-800">{fmt(retTotals.rbl)}</strong>
+                  </div>
+                  <div className="flex justify-between text-[13px] text-gray-500">
+                    <span>Card :</span>
+                    <strong className="text-gray-800">{fmt(retTotals.bank)}</strong>
+                  </div>
+                  <div className="flex justify-between text-[13px] text-gray-500">
+                    <span>UPI :</span>
+                    <strong className="text-gray-800">{fmt(retTotals.upi)}</strong>
+                  </div>
+                  <div className="flex justify-between text-[13px] text-gray-500">
+                    <span>Bank + UPI :</span>
+                    <strong className="text-gray-800">{fmt(bankUpi(retTotals))}</strong>
+                  </div>
+                </div>
               </div>
             </div>
 
