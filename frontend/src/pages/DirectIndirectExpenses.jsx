@@ -2,18 +2,14 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import baseUrl from "../api/api";
 import { 
-  ChevronDown, 
   X, 
   Menu, 
   ArrowLeft, 
-  Search, 
-  Check, 
   UploadCloud, 
   IndianRupee, 
   Layers, 
   Building2, 
   FileText,
-  Lock,
   Plus,
   User,
   CalendarDays
@@ -22,203 +18,15 @@ import { BsBank2 } from "react-icons/bs";
 import { MdCurrencyRupee } from "react-icons/md";
 import { useSidebar } from "../hooks/useSidebar.js";
 import useVendors from "../hooks/useVendors.js";
-import {
-  BANK_ACCOUNTS,
-  BANK_TRANSFER_MODES,
-  fetchBankAccountOptions,
-} from "../data/bankAccounts.js";
+import { BANK_TRANSFER_MODES } from "../data/bankAccounts.js";
+import SearchableSelect from "../components/SearchableSelect.jsx";
+import BankAccountPicker from "../components/BankAccountPicker.jsx";
 import {
   IMAGE_CONFIG,
   processImageFiles,
   getFilesFromDragEvent,
   triggerFileInput,
 } from "../utils/imageUpload";
-
-const SearchableSelect = ({
-  value,
-  onChange,
-  options = [],
-  placeholder = "Select...",
-  disabled = false,
-  searchPlaceholder = "Search...",
-  icon: Icon = null,
-}) => {
-  const [isOpen, setIsOpen] = useState(false);
-  const [search, setSearch] = useState("");
-  const containerRef = useRef(null);
-  const inputRef = useRef(null);
-
-  useEffect(() => {
-    const handleClickOutside = (e) => {
-      if (containerRef.current && !containerRef.current.contains(e.target)) {
-        setIsOpen(false);
-        setSearch("");
-      }
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
-
-  useEffect(() => {
-    if (isOpen && inputRef.current) {
-      inputRef.current.focus();
-    }
-  }, [isOpen]);
-
-  const filteredOptions = useMemo(() => {
-    if (!search.trim()) return options;
-    const term = search.toLowerCase().trim();
-    return options.filter(
-      (opt) =>
-        (opt.label || "").toLowerCase().includes(term) ||
-        (opt.value || "").toLowerCase().includes(term)
-    );
-  }, [options, search]);
-
-  const selectedOption = options.find((opt) => String(opt.value) === String(value));
-
-  return (
-    <div className="relative w-full" ref={containerRef}>
-      <div
-        role="button"
-        tabIndex={disabled ? -1 : 0}
-        onClick={() => {
-          if (!disabled) setIsOpen((prev) => !prev);
-        }}
-        onKeyDown={(e) => {
-          if (!disabled && (e.key === "Enter" || e.key === " ")) {
-            e.preventDefault();
-            setIsOpen((prev) => !prev);
-          }
-        }}
-        className={`w-full h-12 flex items-center justify-between rounded-xl border bg-white px-4 text-sm transition-all duration-200 select-none outline-none ${
-          isOpen
-            ? "border-[#9B48D7] ring-4 ring-purple-500/10 shadow-xs"
-            : "border-gray-200 hover:border-gray-300"
-        } ${
-          disabled
-            ? "bg-gray-50/80 text-gray-400 cursor-not-allowed border-gray-200"
-            : "cursor-pointer hover:bg-gray-50/30"
-        }`}
-        style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%" }}
-      >
-        <div className="flex items-center gap-2.5 truncate flex-1 min-w-0 pr-2">
-          {Icon && (
-            <Icon size={16} className={`shrink-0 ${selectedOption ? "text-[#9B48D7]" : "text-gray-400"}`} />
-          )}
-          <span
-            className={`truncate text-left block text-sm ${
-              selectedOption ? "text-gray-900 font-medium" : "text-gray-400 font-normal"
-            }`}
-          >
-            {selectedOption ? selectedOption.label : placeholder}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0 ml-2">
-          {disabled ? (
-            <Lock size={14} className="text-gray-400" />
-          ) : (
-            <>
-              {selectedOption && (
-                <span
-                  role="button"
-                  tabIndex={0}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onChange("");
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.stopPropagation();
-                      onChange("");
-                    }
-                  }}
-                  className="p-1 text-gray-300 hover:text-gray-600 rounded-full hover:bg-gray-100 transition-colors"
-                  title="Clear selection"
-                >
-                  <X size={13} />
-                </span>
-              )}
-              <ChevronDown
-                size={16}
-                className={`text-gray-400 transition-transform duration-200 shrink-0 ${
-                  isOpen ? "rotate-180 text-[#9B48D7]" : ""
-                }`}
-              />
-            </>
-          )}
-        </div>
-      </div>
-
-      {isOpen && !disabled && (
-        <div className="absolute left-0 right-0 top-full mt-2 z-50 rounded-xl border border-gray-200 bg-white shadow-xl overflow-hidden animate-in fade-in-0 duration-150">
-          <div className="p-2.5 border-b border-gray-100 bg-gray-50/80">
-            <div className="relative flex items-center">
-              <Search size={14} className="absolute left-3 text-gray-400 pointer-events-none" />
-              <input
-                ref={inputRef}
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={searchPlaceholder}
-                className="w-full pl-9 pr-7 py-2 text-xs bg-white border border-gray-200 rounded-lg text-gray-800 placeholder-gray-400 focus:outline-none focus:border-[#9B48D7] focus:ring-2 focus:ring-purple-500/10 font-normal"
-              />
-              {search && (
-                <button
-                  type="button"
-                  onClick={() => setSearch("")}
-                  className="absolute right-2.5 text-gray-400 hover:text-gray-600 p-0.5"
-                >
-                  <X size={12} />
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="max-h-60 overflow-y-auto py-1 divide-y divide-gray-50">
-            {filteredOptions.length > 0 ? (
-              filteredOptions.map((opt) => {
-                const isSelected = String(opt.value) === String(value);
-                return (
-                  <div
-                    key={opt.value}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => {
-                      onChange(opt.value);
-                      setIsOpen(false);
-                      setSearch("");
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        onChange(opt.value);
-                        setIsOpen(false);
-                        setSearch("");
-                      }
-                    }}
-                    className={`w-full flex items-center justify-between px-3.5 py-2.5 text-xs text-left transition-colors cursor-pointer select-none ${
-                      isSelected
-                        ? "bg-purple-50/90 text-[#9B48D7] font-semibold"
-                        : "text-gray-700 hover:bg-gray-50 hover:text-gray-900 font-medium"
-                    }`}
-                  >
-                    <span className="truncate pr-2">{opt.label}</span>
-                    {isSelected && <Check size={14} className="text-[#9B48D7] shrink-0 ml-2" />}
-                  </div>
-                );
-              })
-            ) : (
-              <div className="px-4 py-7 text-center text-xs text-gray-400">
-                No matching options found
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-};
 
 // Category value of "Building Rent". Payments under it need a tenant and show
 // up as Credit in that tenant's Rent Ledger.
@@ -361,11 +169,6 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
   const [subCatModalError, setSubCatModalError] = useState("");
 
   // Bank Accounts Management
-  const [bankAccountList, setBankAccountList] = useState(BANK_ACCOUNTS);
-  const [isAddBankModalOpen, setIsAddBankModalOpen] = useState(false);
-  const [newBankName, setNewBankName] = useState("");
-  const [addingBank, setAddingBank] = useState(false);
-  const [bankModalError, setBankModalError] = useState("");
 
   // Vendor (only for the Vendor category) — vendors come from Purchase → Vendors.
   // Payments under it show up as Credit in that vendor's Vendor Ledger.
@@ -460,15 +263,8 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
     }
   };
 
-  // Fetch Bank Accounts from backend
-  const fetchBankAccounts = async () => {
-    const options = await fetchBankAccountOptions();
-    if (options) setBankAccountList(options);
-  };
-
   useEffect(() => {
     fetchCustomCategories();
-    fetchBankAccounts();
   }, []);
 
   useEffect(() => {
@@ -587,42 +383,6 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
     setSubCatInputs((prev) => prev.filter((_, i) => i !== index));
   };
   
-  const handleAddBankSubmit = async (e) => {
-    if (e) e.preventDefault();
-    setBankModalError("");
-    const trimmed = newBankName.trim();
-    if (!trimmed) {
-      setBankModalError("Bank account name cannot be empty.");
-      return;
-    }
-
-    setAddingBank(true);
-    try {
-      const res = await fetch(`${baseUrl.baseUrl}api/bank-accounts`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: trimmed,
-          createdBy: currentusers.name || currentusers.username || (isSuperAdmin ? "SuperAdmin" : "FinancialHead"),
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        setBankModalError(json.message || "Failed to add bank account.");
-      } else {
-        await fetchBankAccounts();
-        setBankAccount(trimmed);
-        setNewBankName("");
-        setIsAddBankModalOpen(false);
-      }
-    } catch (err) {
-      console.error("Error adding bank account:", err);
-      setBankModalError("Network error: Could not add bank account.");
-    } finally {
-      setAddingBank(false);
-    }
-  };
-
   // Payment Method States
   const [paymentMethod, setPaymentMethod] = useState("bank");
   const [splitPayment, setSplitPayment] = useState(false);
@@ -1423,36 +1183,12 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
                 <label className="block text-xs font-semibold text-gray-700 tracking-wide mb-2 uppercase">
                   Bank Account <span className="text-red-500 font-bold">*</span>
                 </label>
-                <div className="flex items-center gap-2">
-                  <div className="flex-1 min-w-0">
-                    <SearchableSelect
-                      value={bankAccount}
-                      onChange={(val) => { setBankAccount(val); if (!val) setTransferMode(""); }}
-                      options={bankAccountList}
-                      placeholder="Select Bank Account"
-                      searchPlaceholder="Search bank account..."
-                      icon={BsBank2}
-                    />
-                  </div>
-                  {canManageCategories && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setBankModalError("");
-                        setNewBankName("");
-                        setIsAddBankModalOpen(true);
-                      }}
-                      className="w-10 h-10 rounded-full bg-[#8A2BE2] hover:bg-[#7822c9] text-white p-0 shrink-0 shadow-md hover:shadow-lg transition-all cursor-pointer group hover:scale-105 active:scale-95"
-                      style={{
-                        display: "grid",
-                        placeItems: "center",
-                      }}
-                      title="Add new bank account"
-                    >
-                      <Plus size={22} strokeWidth={2.7} className="m-auto block" />
-                    </button>
-                  )}
-                </div>
+                <BankAccountPicker
+                  value={bankAccount}
+                  onChange={(val) => { setBankAccount(val); if (!val) setTransferMode(""); }}
+                  canAdd={canManageCategories}
+                  createdBy={currentusers.name || currentusers.username || (isSuperAdmin ? "SuperAdmin" : "FinancialHead")}
+                />
               </div>
             )}
 
@@ -1851,74 +1587,6 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
           </div>
         )}
 
-        {/* Add Bank Account Modal */}
-        {isAddBankModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-in fade-in duration-200">
-            <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl border border-gray-100 scale-in-95 duration-150">
-              <div className="flex items-center justify-between pb-3 border-b border-gray-100">
-                <div className="flex items-center gap-2">
-                  <div 
-                    className="w-7 h-7 rounded-full bg-[#8A2BE2] text-white"
-                    style={{ display: "grid", placeItems: "center" }}
-                  >
-                    <Plus size={16} strokeWidth={2.8} />
-                  </div>
-                  <h3 className="text-base font-bold text-gray-900">Add New Bank Account</h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setIsAddBankModalOpen(false)}
-                  className="rounded-lg p-1 text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors"
-                >
-                  <X size={18} />
-                </button>
-              </div>
-
-              <form onSubmit={handleAddBankSubmit} className="mt-4 space-y-4">
-                <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-gray-600 mb-1.5">
-                    Bank Account Name / Details <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    autoFocus
-                    placeholder="e.g. HDFC Current A/C **1234, Federal Rootments..."
-                    value={newBankName}
-                    onChange={(e) => setNewBankName(e.target.value)}
-                    className="w-full rounded-xl border border-gray-200 px-4 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:border-[#9B48D7] focus:ring-4 focus:ring-purple-500/10"
-                  />
-                  <p className="mt-1 text-[11px] text-gray-400">
-                    This bank account will be saved and available in the bank account dropdown for direct and indirect expenses.
-                  </p>
-                </div>
-
-                {bankModalError && (
-                  <div className="rounded-xl bg-red-50 p-3 text-xs font-medium text-red-600 border border-red-200">
-                    {bankModalError}
-                  </div>
-                )}
-
-                <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-gray-100">
-                  <button
-                    type="button"
-                    onClick={() => setIsAddBankModalOpen(false)}
-                    disabled={addingBank}
-                    className="rounded-xl px-4 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 transition-colors"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={addingBank || !newBankName.trim()}
-                    className="rounded-xl bg-[#9B48D7] hover:bg-[#8B38C7] text-white px-5 py-2 text-xs font-semibold shadow-xs transition-colors disabled:opacity-50 flex items-center gap-1.5 cursor-pointer"
-                  >
-                    {addingBank ? "Saving..." : "Save Bank Account"}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
 
       </div>
     </div>

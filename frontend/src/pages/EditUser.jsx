@@ -4,6 +4,7 @@ import { useParams, useLocation, useNavigate } from "react-router-dom";
 import Header from "../components/Header";
 import baseUrl from "../api/api";
 import useSidebar from "../hooks/useSidebar";
+import BankAccountPicker from "../components/BankAccountPicker.jsx";
 
 const EditUser = () => {
   const isSidebarOpen = useSidebar();
@@ -220,13 +221,7 @@ const EditUser = () => {
                             <label className="block mb-2 font-semibold text-gray-700">
                                 Bank Name
                             </label>
-                            <input
-                                type="text"
-                                value={bankName}
-                                onChange={(e) => setBankName(e.target.value)}
-                                placeholder="e.g., HDFC Bank"
-                                className="w-full p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#016E5B] focus:border-none outline-none"
-                            />
+                            <BankAccountPicker value={bankName} onChange={setBankName} />
                         </div>
 
                         <div>

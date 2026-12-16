@@ -287,6 +287,25 @@ export default function IncomeExpenseReport() {
   // { locCode, cash, rbl, bank, upi, found }, all read the way Day Book does
   const [openingBalances, setOpeningBalances] = useState([]);
   const [openingDate, setOpeningDate] = useState("");
+  // Bank given to each store when it was created (Add / Edit Store): { [locCode]: bankName }
+  const [storeBanks, setStoreBanks] = useState({});
+
+  useEffect(() => {
+    const API = baseUrl?.baseUrl?.replace(/\/$/, "") || "http://localhost:7000";
+    fetch(`${API}/user/getAllUsers`)
+      .then((r) => (r.ok ? r.json() : {}))
+      .then((data) => {
+        // Several users can share a store's locCode: take the first one that has a bank set
+        const map = {};
+        (data?.users || []).forEach((u) => {
+          const lc = String(u?.locCode ?? "").trim();
+          const bank = String(u?.bankName ?? "").trim();
+          if (lc && bank && !map[lc]) map[lc] = bank;
+        });
+        setStoreBanks(map);
+      })
+      .catch((err) => console.warn("Opening balance: could not load store bank names:", err));
+  }, []);
 
   const [loading, setLoading] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
@@ -891,18 +910,31 @@ export default function IncomeExpenseReport() {
   // "Bank + UPI" column: the Card (bank) and UPI amounts added together
   const bankUpi = (o) => (Number(o?.bank) || 0) + (Number(o?.upi) || 0);
 
-  // Per-store lines when the Opening Balance row is expanded: every fetched
-  // store, ones with a balance first (then in list order)
-  const hasOpening = (o) => o.cash !== 0 || o.rbl !== 0 || o.bank !== 0 || o.upi !== 0;
-  const openingByStore = [...openingBalances]
-    .sort((a, b) => Number(hasOpening(b)) - Number(hasOpening(a)));
-
   // Opening balance of the fetched stores (one store: its own; several / all: the sum)
   const openingTotals = openingBalances.reduce(
     (s, o) => ({ cash: s.cash + o.cash, rbl: s.rbl + o.rbl, bank: s.bank + o.bank, upi: s.upi + o.upi }),
     { cash: 0, rbl: 0, bank: 0, upi: 0 }
   );
   const openingTotal = openingTotals.cash + openingTotals.rbl + openingTotals.bank + openingTotals.upi;
+
+  // Opening "Cash" lines: each store's cash, largest first
+  const openingCashByStore = [...openingBalances].sort((a, b) => b.cash - a.cash);
+
+  // Opening "Bank" lines: the stores' Bank + UPI grouped by the bank given to each
+  // store (names matched ignoring case / spaces); stores with no bank set go last
+  const NO_BANK_LABEL = "No bank set";
+  const openingByBank = Object.values(
+    openingBalances.reduce((acc, o) => {
+      const name = (storeBanks[o.locCode] || "").trim().replace(/\s+/g, " ");
+      const key = name.toLowerCase();
+      if (!acc[key]) acc[key] = { key, name: name || NO_BANK_LABEL, stores: [], amount: 0 };
+      acc[key].stores.push(o);
+      acc[key].amount += bankUpi(o);
+      return acc;
+    }, {})
+  )
+    .map((g) => ({ ...g, stores: g.stores.sort((a, b) => bankUpi(b) - bankUpi(a)) }))
+    .sort((a, b) => (a.key === "") - (b.key === "") || b.amount - a.amount);
   const openingDateLabel = openingDate
     ? new Date(`${openingDate}T00:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
     : "";
@@ -1971,19 +2003,116 @@ export default function IncomeExpenseReport() {
 
                   {/* Opening Balance for the day before From Date (shown, not added to the totals below):
                       Cash / Razorpay = that day's saved closing (as Day Book / Financial Summary);
-                      Card / UPI = the bank and UPI that came in that day (Day Book's Bank / UPI totals);
-                      Bank + UPI = Card + UPI */}
+                      Bank + UPI = the bank and UPI that came in that day added together (Day Book's Bank + UPI totals);
+                      the separate Card / UPI columns are left blank here: only the combined Bank + UPI is shown.
+                      Expanded: a "Cash" line (opens to each store's cash) and a "Bank" line (opens to the
+                      banks given to the stores; a bank with more than one store opens to those stores). */}
                   {(() => {
-                    // Collapsed: the total. Expanded: one line per store under it.
-                    const canExpand = openingByStore.length > 0;
+                    const canExpand = openingBalances.length > 0;
                     const isOpen = canExpand && !!expanded["OPENING"];
+                    const cashOpen = isOpen && !!expanded["OPENING_CASH"];
+                    const bankOpen = isOpen && !!expanded["OPENING_BANK"];
                     const show = (v) => (v !== 0 ? (v < 0 ? `-${fmt(Math.abs(v))}` : fmt(v)) : "-");
+                    const chevron = (open) => (open
+                      ? <ChevronDown size={14} className="inline-block shrink-0 text-gray-700" />
+                      : <ChevronRight size={14} className="inline-block shrink-0 text-gray-700" />);
+
+                    // One line under Opening Balance: amounts go in Razorpay / Cash / Bank + UPI
+                    // (Card and UPI stay blank); `onClick` makes it open and close
+                    const line = ({ key, depth, label, note, rbl = 0, cash = 0, bu = 0, onClick, open, strong, title }) => (
+                      <tr
+                        key={key}
+                        className={`border-t border-gray-100 ${strong ? "bg-[#f5f8ff]" : "bg-gray-50/70"} ${onClick ? "cursor-pointer hover:bg-[#e3edff]" : ""}`}
+                        onClick={onClick}
+                        title={title}
+                      >
+                        <td className="px-4 py-2.5 w-12"></td>
+                        <td className="px-4 py-2.5 text-xs text-gray-800" colSpan={showBranch ? 4 : 3}>
+                          <span className="inline-flex items-center gap-1.5" style={{ paddingLeft: depth * 18 }}>
+                            {onClick ? chevron(open) : <span className="inline-block w-3.5 shrink-0" />}
+                            <span className={strong ? "font-bold" : "font-semibold"}>{label}</span>
+                            {note && <span className="text-[10px] font-normal text-gray-500">{note}</span>}
+                          </span>
+                        </td>
+                        <td className="px-4 py-2.5 text-right text-xs font-medium text-gray-700">{show(rbl)}</td>
+                        <td className="px-4 py-2.5 text-right text-xs font-medium text-gray-700">{show(cash)}</td>
+                        <td className="px-4 py-2.5 text-right text-xs font-medium text-gray-700">-</td>
+                        <td className="px-4 py-2.5 text-right text-xs font-medium text-gray-700">-</td>
+                        <td className="px-4 py-2.5 text-right text-xs font-medium text-gray-700">{show(bu)}</td>
+                        <td className="px-4 py-2.5 text-right text-xs font-bold text-gray-900">{show(rbl + cash + bu)}</td>
+                        <td className="px-4 py-2.5"></td>
+                      </tr>
+                    );
+
+                    const rows = [];
+                    if (isOpen) {
+                      // Cash -> each store's cash
+                      rows.push(line({
+                        key: "opening-cash",
+                        depth: 0,
+                        label: "Cash",
+                        note: `(${openingCashByStore.length} ${openingCashByStore.length === 1 ? "store" : "stores"})`,
+                        cash: openingTotals.cash,
+                        onClick: () => toggleExpand("OPENING_CASH"),
+                        open: cashOpen,
+                        strong: true,
+                        title: `${cashOpen ? "Click to hide" : "Click to see"} each store's opening cash`,
+                      }));
+                      if (cashOpen) {
+                        openingCashByStore.forEach((o) => rows.push(line({
+                          key: `opening-cash-${o.locCode}`,
+                          depth: 1,
+                          label: getBranchName(o.locCode),
+                          note: o.found ? "" : "(no closing saved)",
+                          cash: o.cash,
+                        })));
+                      }
+
+                      // Bank -> each bank (as given to the stores) -> its stores, when it has more than one
+                      rows.push(line({
+                        key: "opening-bank",
+                        depth: 0,
+                        label: "Bank",
+                        note: `(${openingByBank.length} ${openingByBank.length === 1 ? "bank" : "banks"})`,
+                        bu: bankUpi(openingTotals),
+                        onClick: () => toggleExpand("OPENING_BANK"),
+                        open: bankOpen,
+                        strong: true,
+                        title: `${bankOpen ? "Click to hide" : "Click to see"} the Bank + UPI by bank (the bank set on each store)`,
+                      }));
+                      if (bankOpen) {
+                        openingByBank.forEach((g) => {
+                          const many = g.stores.length > 1;
+                          const gKey = `OPENING_BANK_${g.key || "-"}`;
+                          const gOpen = many && !!expanded[gKey];
+                          rows.push(line({
+                            key: `opening-bank-${g.key || "-"}`,
+                            depth: 1,
+                            label: g.name,
+                            note: many ? `(${g.stores.length} stores)` : `(${getBranchName(g.stores[0].locCode)})`,
+                            bu: g.amount,
+                            onClick: many ? () => toggleExpand(gKey) : undefined,
+                            open: gOpen,
+                            title: many ? `${gOpen ? "Click to hide" : "Click to see"} the stores on ${g.name}` : undefined,
+                          }));
+                          if (gOpen) {
+                            g.stores.forEach((o) => rows.push(line({
+                              key: `opening-bank-${g.key || "-"}-${o.locCode}`,
+                              depth: 2,
+                              label: getBranchName(o.locCode),
+                              bu: bankUpi(o),
+                            })));
+                          }
+                        });
+                      }
+                    }
+
                     return (
                       <tbody className="border-b border-gray-100">
                         <tr
                           className={`bg-[#eef4ff] text-gray-900 border-t border-[#dbe7ff] ${canExpand ? "cursor-pointer hover:bg-[#e3edff]" : ""}`}
                           onClick={canExpand ? () => toggleExpand("OPENING") : undefined}
-                          title={`${isOpen ? "Click to hide" : "Click to see"} each store's opening balance. Cash / Razorpay: the saved closing of ${openingDateLabel || "the day before From Date"} (as Day Book / Financial Summary). Card / UPI: the bank and UPI that came in that day (Day Book's Bank / UPI totals). Bank + UPI: Card + UPI. Not included in the totals.`}
+                          title={`${isOpen ? "Click to hide" : "Click to see"} the opening Cash and Bank. Cash / Razorpay: the saved closing of ${openingDateLabel || "the day before From Date"} (as Day Book / Financial Summary). Bank + UPI: the bank and UPI that came in that day, added together (Day Book's Bank + UPI totals). Not included in the totals.`}
                         >
                           <td className="px-4 py-3 text-center w-12">
                             {canExpand && (isOpen
@@ -1997,39 +2126,22 @@ export default function IncomeExpenseReport() {
                               {openingDateLabel && (
                                 <span className="text-[11px] font-normal text-gray-500">(closing of {openingDateLabel})</span>
                               )}
-                              {openingByStore.length > 1 && (
-                                <span className="text-[10px] font-normal text-gray-500">({openingByStore.length} stores)</span>
+                              {openingBalances.length > 1 && (
+                                <span className="text-[10px] font-normal text-gray-500">({openingBalances.length} stores)</span>
                               )}
                             </span>
                           </td>
                           <td className="px-4 py-3 text-right text-xs font-semibold">{show(openingTotals.rbl)}</td>
                           <td className="px-4 py-3 text-right text-xs font-semibold">{show(openingTotals.cash)}</td>
-                          <td className="px-4 py-3 text-right text-xs font-semibold">{show(openingTotals.bank)}</td>
-                          <td className="px-4 py-3 text-right text-xs font-semibold">{show(openingTotals.upi)}</td>
+                          <td className="px-4 py-3 text-right text-xs font-semibold">-</td>
+                          <td className="px-4 py-3 text-right text-xs font-semibold">-</td>
                           <td className="px-4 py-3 text-right text-xs font-semibold">{show(bankUpi(openingTotals))}</td>
                           <td className="px-4 py-3 text-right text-sm font-bold">
                             {openingTotal < 0 ? `-${fmt(Math.abs(openingTotal))}` : fmt(openingTotal)}
                           </td>
                           <td className="px-4 py-3"></td>
                         </tr>
-                        {isOpen && openingByStore.map((o) => (
-                          <tr key={`opening-${o.locCode}`} className="bg-gray-50/70 border-t border-gray-100">
-                            <td className="px-4 py-2.5 w-12"></td>
-                            <td className="px-4 py-2.5 text-xs font-semibold text-gray-800" colSpan={showBranch ? 4 : 3}>
-                              {getBranchName(o.locCode)}
-                              {!o.found && (
-                                <span className="ml-2 text-[10px] font-normal text-gray-400">(no closing saved)</span>
-                              )}
-                            </td>
-                            <td className="px-4 py-2.5 text-right text-xs font-medium text-gray-700">{show(o.rbl)}</td>
-                            <td className="px-4 py-2.5 text-right text-xs font-medium text-gray-700">{show(o.cash)}</td>
-                            <td className="px-4 py-2.5 text-right text-xs font-medium text-gray-700">{show(o.bank)}</td>
-                            <td className="px-4 py-2.5 text-right text-xs font-medium text-gray-700">{show(o.upi)}</td>
-                            <td className="px-4 py-2.5 text-right text-xs font-medium text-gray-700">{show(bankUpi(o))}</td>
-                            <td className="px-4 py-2.5 text-right text-xs font-bold text-gray-900">{show(o.cash + o.rbl + o.bank + o.upi)}</td>
-                            <td className="px-4 py-2.5"></td>
-                          </tr>
-                        ))}
+                        {rows}
                       </tbody>
                     );
                   })()}

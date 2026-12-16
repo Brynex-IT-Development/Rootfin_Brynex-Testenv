@@ -3,6 +3,7 @@ import { FaEye, FaEyeSlash, FaTimes } from "react-icons/fa";
 import { Store } from "lucide-react";
 import baseUrl from "../api/api";
 import { useSidebar } from "../hooks/useSidebar.js";
+import BankAccountPicker from "../components/BankAccountPicker.jsx";
 
 const AddNewStore = () => {
     const isSidebarOpen = useSidebar();
@@ -192,13 +193,7 @@ const AddNewStore = () => {
                             <label className="block mb-2 text-sm font-medium text-gray-600 uppercase">
                                 Bank Name
                             </label>
-                            <input
-                                type="text"
-                                value={bankName}
-                                onChange={(e) => setBankName(e.target.value)}
-                                placeholder="e.g., HDFC Bank"
-                                className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent outline-none"
-                            />
+                            <BankAccountPicker value={bankName} onChange={setBankName} />
                         </div>
                     </div>
 

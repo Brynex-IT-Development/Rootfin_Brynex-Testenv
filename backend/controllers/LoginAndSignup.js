@@ -1,6 +1,18 @@
 import bcrypt from 'bcrypt';
 import User from '../model/UserModel.js';
 
+// The bank belongs to the store (locCode), not to one login. A store usually has
+// several logins, and reports read the store's bank from any of them, so a bank
+// set on one login is copied to the store's other logins.
+const shareStoreBank = async (user) => {
+    const lc = String(user.locCode || '').trim();
+    if (!lc) return;
+    await User.updateMany(
+        { locCode: lc, _id: { $ne: user._id } },
+        { $set: { bankName: user.bankName || '', updatedAt: new Date() } }
+    );
+};
+
 export const SignUp = async (req, res) => {
     try {
         const { username, email, password, locCode, address, phone, gst, bankName, power, role, allowedLocCodes } = req.body;
@@ -34,6 +46,8 @@ export const SignUp = async (req, res) => {
         });
 
         await newUser.save();
+        // A new login for a store: a bank picked here becomes the store's bank
+        if (newUser.bankName) await shareStoreBank(newUser);
 
         res.status(201).json({
             message: 'User created successfully, and mandatory training assigned.',
@@ -166,6 +180,7 @@ export const UpdateUser = async (req, res) => {
         user.phone = phone || '';
         user.gst = gst || '';
         // Only touch bankName when the client sends it, so older clients don't wipe it
+        const oldBankName = user.bankName || '';
         if (bankName !== undefined) user.bankName = bankName || '';
         user.power = power;
         user.role = role || null;
@@ -178,6 +193,9 @@ export const UpdateUser = async (req, res) => {
         }
 
         await user.save();
+        // Copy the bank to the store's other logins (not when it was and stays empty,
+        // so editing a login that has no bank never wipes the store's bank)
+        if (bankName !== undefined && (user.bankName || oldBankName)) await shareStoreBank(user);
 
         res.status(200).json({
             message: 'User updated successfully.',
