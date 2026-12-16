@@ -380,6 +380,7 @@ const ShoeSalesItemDetailFromGroup = () => {
   const isAdmin = isAdminEmail ||
                   user?.power === "admin" || 
                   (user?.locCode && (user.locCode === '858' || user.locCode === '103'));
+  const canAccessItemGroups = isAdmin || user?.power === "warehouse";
   
   // Fallback locations mapping (same as other pages)
   const fallbackLocations = [
@@ -775,11 +776,11 @@ const ShoeSalesItemDetailFromGroup = () => {
           <div className="bg-white border border-[#E5E7EB] rounded-none p-12 text-center shadow-xs">
             <p className="text-base font-bold text-[#111827] uppercase tracking-wide">Item not found</p>
             <Link
-              to={`/shoe-sales/item-groups/${id}`}
+              to={canAccessItemGroups ? `/shoe-sales/item-groups/${id}` : "/shoe-sales/items"}
               className="mt-4 inline-flex items-center gap-1.5 h-9 px-4 rounded-none border border-[#E5E7EB] bg-[#EEEEEE] hover:bg-[#E2E2E2] text-xs font-bold uppercase tracking-wider text-[#111827] shadow-xs transition-colors"
             >
               <ArrowLeft size={14} />
-              <span>Back to Item Group</span>
+              <span>{canAccessItemGroups ? "Back to Item Group" : "Back to Items"}</span>
             </Link>
           </div>
         </div>
@@ -1136,11 +1137,11 @@ const ShoeSalesItemDetailFromGroup = () => {
         <div className="flex items-center justify-between gap-4 mb-6 flex-wrap">
           <div className="flex items-center gap-3 min-w-0">
             <button
-              onClick={() => navigate(`/shoe-sales/item-groups/${id}`)}
+              onClick={() => navigate(canAccessItemGroups ? `/shoe-sales/item-groups/${id}` : "/shoe-sales/items")}
               className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-none border border-[#E5E7EB] bg-[#EEEEEE] hover:bg-[#E2E2E2] text-xs font-bold uppercase tracking-wider text-[#111827] shadow-xs transition-colors cursor-pointer shrink-0"
             >
               <ArrowLeft size={14} className="text-[#111827]" />
-              <span>Item Group</span>
+              <span>{canAccessItemGroups ? "Item Group" : "Items"}</span>
             </button>
             <div className="min-w-0">
               <div className="flex items-center gap-2.5 flex-wrap">
@@ -1492,16 +1493,22 @@ const ShoeSalesItemDetailFromGroup = () => {
               <div className="space-y-6">
                 {/* Stock Location Header */}
                 <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#E5E7EB]">
-                  <button
-                    onClick={() => {
-                      navigate(`/shoe-sales/item-groups/${id}/items/${itemId}/stocks?type=${stockType}`);
-                    }}
-                    className="flex items-center gap-2 hover:opacity-80 transition-opacity cursor-pointer"
-                  >
-                    <Settings size={15} className="text-[#6B7280]" />
-                    <span className="text-sm font-bold uppercase tracking-wider text-[#111827]">Stock Locations</span>
-                    <ChevronDown size={15} className="text-[#6B7280]" />
-                  </button>
+                  {canAccessItemGroups ? (
+                    <button
+                      onClick={() => {
+                        navigate(`/shoe-sales/item-groups/${id}/items/${itemId}/stocks?type=${stockType}`);
+                      }}
+                      className="flex items-center gap-2 hover:opacity-80 transition-opacity cursor-pointer"
+                    >
+                      <Settings size={15} className="text-[#6B7280]" />
+                      <span className="text-sm font-bold uppercase tracking-wider text-[#111827]">Stock Locations</span>
+                      <ChevronDown size={15} className="text-[#6B7280]" />
+                    </button>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-bold uppercase tracking-wider text-[#111827]">Stock Locations</span>
+                    </div>
+                  )}
                   <div className="flex items-center gap-2">
                     <button
                       onClick={() => setStockType("accounting")}

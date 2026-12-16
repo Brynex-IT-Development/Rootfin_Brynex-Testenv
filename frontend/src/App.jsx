@@ -293,14 +293,14 @@ const App = () => {
           <Route path="/shoe-sales/items/:itemId/edit" element={currentuser ? <DaybookGuard><ShoeSalesItemCreate /></DaybookGuard> : <Navigate to="/login" />} />
           <Route path="/shoe-sales/items/:itemId" element={currentuser ? <DaybookGuard><ShoeSalesItemDetail /></DaybookGuard> : <Navigate to="/login" />} />
           <Route path="/shoe-sales/items/new" element={currentuser ? <DaybookGuard><ShoeSalesItemCreate /></DaybookGuard> : <Navigate to="/login" />} />
-          <Route path="/shoe-sales/item-groups" element={currentuser ? <DaybookGuard><ShoeSalesItemGroups /></DaybookGuard> : <Navigate to="/login" />} />
-          <Route path="/shoe-sales/item-groups/new" element={currentuser ? <DaybookGuard><ShoeSalesItemGroupCreate /></DaybookGuard> : <Navigate to="/login" />} />
-          <Route path="/shoe-sales/item-groups/:id/items/new" element={currentuser ? <DaybookGuard><ShoeSalesItemCreate /></DaybookGuard> : <Navigate to="/login" />} />
-          <Route path="/shoe-sales/item-groups/:id/items/:itemId/edit" element={currentuser ? <DaybookGuard><ShoeSalesItemCreate /></DaybookGuard> : <Navigate to="/login" />} />
+          <Route path="/shoe-sales/item-groups" element={(currentuser?.power === 'admin' || currentuser?.power === 'warehouse') ? <DaybookGuard><ShoeSalesItemGroups /></DaybookGuard> : <Navigate to="/shoe-sales/items" />} />
+          <Route path="/shoe-sales/item-groups/new" element={(currentuser?.power === 'admin' || currentuser?.power === 'warehouse') ? <DaybookGuard><ShoeSalesItemGroupCreate /></DaybookGuard> : <Navigate to="/shoe-sales/items" />} />
+          <Route path="/shoe-sales/item-groups/:id/items/new" element={(currentuser?.power === 'admin' || currentuser?.power === 'warehouse') ? <DaybookGuard><ShoeSalesItemCreate /></DaybookGuard> : <Navigate to="/shoe-sales/items" />} />
+          <Route path="/shoe-sales/item-groups/:id/items/:itemId/edit" element={(currentuser?.power === 'admin' || currentuser?.power === 'warehouse') ? <DaybookGuard><ShoeSalesItemCreate /></DaybookGuard> : <Navigate to="/shoe-sales/items" />} />
           <Route path="/shoe-sales/item-groups/:id/items/:itemId/stocks" element={(currentuser?.power === 'admin' || currentuser?.power === 'warehouse') ? <DaybookGuard><ItemStockManagement /></DaybookGuard> : <Navigate to="/" />} />
           <Route path="/shoe-sales/item-groups/:id/items/:itemId" element={currentuser ? <DaybookGuard><ShoeSalesItemDetailFromGroup /></DaybookGuard> : <Navigate to="/login" />} />
-          <Route path="/shoe-sales/item-groups/:id/edit" element={currentuser ? <DaybookGuard><ShoeSalesItemGroupCreate /></DaybookGuard> : <Navigate to="/login" />} />
-          <Route path="/shoe-sales/item-groups/:id" element={currentuser ? <DaybookGuard><ShoeSalesItemGroupDetail /></DaybookGuard> : <Navigate to="/login" />} />
+          <Route path="/shoe-sales/item-groups/:id/edit" element={(currentuser?.power === 'admin' || currentuser?.power === 'warehouse') ? <DaybookGuard><ShoeSalesItemGroupCreate /></DaybookGuard> : <Navigate to="/shoe-sales/items" />} />
+          <Route path="/shoe-sales/item-groups/:id" element={(currentuser?.power === 'admin' || currentuser?.power === 'warehouse') ? <DaybookGuard><ShoeSalesItemGroupDetail /></DaybookGuard> : <Navigate to="/shoe-sales/items" />} />
           <Route path="/shoe-sales/price-lists" element={currentuser ? <DaybookGuard><ShoeSalesPriceLists /></DaybookGuard> : <Navigate to="/login" />} />
           <Route path="/shoe-sales/price-lists/new" element={currentuser ? <DaybookGuard><ShoeSalesPriceListCreate /></DaybookGuard> : <Navigate to="/login" />} />
           <Route path="/inventory/adjustments" element={currentuser ? <DaybookGuard><InventoryAdjustments /></DaybookGuard> : <Navigate to="/login" />} />

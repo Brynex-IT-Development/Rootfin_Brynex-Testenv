@@ -88,6 +88,43 @@ const ShoeSalesItems = () => {
   
   const userWarehouse = mapLocNameToWarehouse(userLocName);
 
+  const getItemStockOnHand = (item) => {
+    if (Array.isArray(item.warehouseStocks) && item.warehouseStocks.length > 0) {
+      const filterSpecificStore = userWarehouse && (!isAdmin || (userWarehouse !== "Warehouse" && userWarehouse !== "Head Office"));
+      if (filterSpecificStore) {
+        const targetLower = userWarehouse.toLowerCase().trim();
+        const targetBase = targetLower.replace(/\s*(branch|warehouse)\s*$/i, "").trim();
+
+        // 1. Exact normalized match first
+        let match = item.warehouseStocks.find(ws =>
+          ws?.warehouse && mapWarehouse(ws.warehouse.toString()).toLowerCase().trim() === targetLower
+        );
+        // 2. Base-name match
+        if (!match && targetBase) {
+          match = item.warehouseStocks.find(ws => {
+            if (!ws?.warehouse) return false;
+            const wsBase = mapWarehouse(ws.warehouse.toString()).toLowerCase().trim().replace(/\s*(branch|warehouse)\s*$/i, "").trim();
+            return wsBase && wsBase === targetBase;
+          });
+        }
+        // 3. Partial fallback
+        if (!match) {
+          match = item.warehouseStocks.find(ws => {
+            if (!ws?.warehouse) return false;
+            const wsLower = mapWarehouse(ws.warehouse.toString()).toLowerCase().trim();
+            return wsLower.includes(targetLower) || targetLower.includes(wsLower);
+          });
+        }
+        return match ? (Number(match.stockOnHand) || 0) : 0;
+      }
+
+      // Admin viewing Warehouse / Head Office (all stores) -> sum across all warehouses
+      return item.warehouseStocks.reduce((sum, ws) => sum + (Number(ws?.stockOnHand) || 0), 0);
+    }
+
+    return typeof item.stockOnHand === "number" ? item.stockOnHand : (item.stock !== undefined ? item.stock : "-");
+  };
+
   useEffect(() => {
     let ignore = false;
 
@@ -374,7 +411,7 @@ const ShoeSalesItems = () => {
                           ? `/shoe-sales/item-groups/${item.itemGroupId}/items/${item._id}`
                           : `/shoe-sales/items/${item._id}`;
                         
-                        const stockVal = typeof item.stockOnHand === "number" ? item.stockOnHand : (item.stock !== undefined ? item.stock : "-");
+                        const stockVal = getItemStockOnHand(item);
 
                         return (
                           <tr key={item._id} className="h-[60px] hover:bg-gray-50/80 transition-colors">

@@ -9,6 +9,41 @@ import baseUrl from "../api/api";
 import { mapLocNameToWarehouse as mapWarehouse } from "../utils/warehouseMapping";
 import useSidebar from "../hooks/useSidebar";
 
+// Strict-priority warehouse stock matcher:
+// 1. Exact normalized match (prevents stray entries like "-Kalpetta Branch" from shadowing "Kalpetta Branch")
+// 2. Base-name match (ignoring trailing "branch"/"warehouse")
+// 3. Partial match fallback
+const findMatchingWarehouseStock = (warehouseStocks, targetWarehouse) => {
+  if (!Array.isArray(warehouseStocks) || warehouseStocks.length === 0 || !targetWarehouse) {
+    return null;
+  }
+  const targetLower = mapWarehouse(targetWarehouse).toLowerCase().trim();
+  const targetBase = targetLower.replace(/\s*(branch|warehouse)\s*$/i, "").trim();
+
+  const exact = warehouseStocks.find(ws => {
+    if (!ws?.warehouse) return false;
+    const wsLower = mapWarehouse(ws.warehouse.toString()).toLowerCase().trim();
+    return wsLower === targetLower;
+  });
+  if (exact) return exact;
+
+  if (targetBase) {
+    const baseMatch = warehouseStocks.find(ws => {
+      if (!ws?.warehouse) return false;
+      const wsLower = mapWarehouse(ws.warehouse.toString()).toLowerCase().trim();
+      const wsBase = wsLower.replace(/\s*(branch|warehouse)\s*$/i, "").trim();
+      return wsBase && wsBase === targetBase;
+    });
+    if (baseMatch) return baseMatch;
+  }
+
+  return warehouseStocks.find(ws => {
+    if (!ws?.warehouse) return false;
+    const wsLower = mapWarehouse(ws.warehouse.toString()).toLowerCase().trim();
+    return wsLower.includes(targetLower) || targetLower.includes(wsLower);
+  }) || null;
+};
+
 const Label = ({ children, required = false }) => (
   <span className={`text-xs font-semibold uppercase tracking-[0.18em] ${required ? "text-[#ef4444]" : "text-[#64748b]"}`}>
     {children}
@@ -122,6 +157,7 @@ const CompactDropdown = ({ value, onChange, options, placeholder = "Select...", 
       style={{
         position: "fixed",
         top: dropdownPos.top,
+        bottom: dropdownPos.bottom,
         left: dropdownPos.left,
         width: dropdownPos.width,
         zIndex: 999999,
@@ -445,68 +481,31 @@ const ItemDropdown = ({ rowId, value, onChange, warehouse, onStockFetched, userW
           
           // Get available stock from the API response (which should include warehouseStocks)
           let availableStock = 0;
+          let hasWarehouseStocks = false;
           
           if (stockData.warehouseStocks && Array.isArray(stockData.warehouseStocks)) {
-            // Use warehouse mapping to normalize warehouse name
-            const normalizedWarehouse = mapWarehouse(warehouse || "");
-            const warehouseLower = normalizedWarehouse.toLowerCase().trim();
-            console.log("🔍 Looking for warehouse:", warehouseLower);
-            console.log("📍 Available warehouses:", stockData.warehouseStocks.map(ws => ws.warehouse));
-            
-            const matchingStock = stockData.warehouseStocks.find(ws => {
-              if (!ws.warehouse) return false;
-              
-              // Normalize the stock warehouse name using the same mapping
-              const normalizedStockWarehouse = mapWarehouse(ws.warehouse.toString());
-              const wsLower = normalizedStockWarehouse.toLowerCase().trim();
-              
-              const isMatch = wsLower === warehouseLower || wsLower.includes(warehouseLower) || warehouseLower.includes(wsLower);
-              console.log(`   Checking warehouse: "${ws.warehouse}" (${wsLower}) vs target: "${warehouse}" (${warehouseLower}) - Match: ${isMatch}`);
-              return isMatch;
-            });
+            hasWarehouseStocks = true;
+            const matchingStock = findMatchingWarehouseStock(stockData.warehouseStocks, warehouse);
             
             if (matchingStock) {
-              const stockOnHand = parseFloat(matchingStock.stockOnHand) || 0;
-              availableStock = stockOnHand;
+              availableStock = parseFloat(matchingStock.stockOnHand) || 0;
               console.log(`✅ Found matching warehouse: ${matchingStock.warehouse}, Stock on Hand: ${availableStock}`);
             } else {
-              console.log("❌ No matching warehouse found");
-              // If no match, try to use the first warehouse with stock
-              if (stockData.warehouseStocks.length > 0) {
-                const firstWarehouse = stockData.warehouseStocks[0];
-                const stockOnHand = parseFloat(firstWarehouse.stockOnHand) || 0;
-                if (stockOnHand > 0) {
-                  availableStock = stockOnHand;
-                  console.log(`⚠️ Using first warehouse with stock: ${firstWarehouse.warehouse}, Stock: ${availableStock}`);
-                }
-              }
+              console.log(`❌ No matching warehouse found for "${warehouse}"`);
             }
           } else if (selectedItem.warehouseStocks && Array.isArray(selectedItem.warehouseStocks)) {
-            // Fallback to selectedItem if API response doesn't have warehouseStocks
-            // Use warehouse mapping to normalize warehouse name
-            const normalizedWarehouse = mapWarehouse(warehouse || "");
-            const warehouseLower = normalizedWarehouse.toLowerCase().trim();
-            
-            const matchingStock = selectedItem.warehouseStocks.find(ws => {
-              if (!ws.warehouse) return false;
-              
-              // Normalize the stock warehouse name using the same mapping
-              const normalizedStockWarehouse = mapWarehouse(ws.warehouse.toString());
-              const wsLower = normalizedStockWarehouse.toLowerCase().trim();
-              
-              return wsLower === warehouseLower || wsLower.includes(warehouseLower) || warehouseLower.includes(wsLower);
-            });
+            hasWarehouseStocks = true;
+            const matchingStock = findMatchingWarehouseStock(selectedItem.warehouseStocks, warehouse);
             if (matchingStock) {
-              const stockOnHand = parseFloat(matchingStock.stockOnHand) || 0;
-              availableStock = stockOnHand;
+              availableStock = parseFloat(matchingStock.stockOnHand) || 0;
             }
           }
           
           console.log(`📊 Final available stock: ${availableStock}`);
           
           if (onStockFetchedRef.current) {
-            // Use availableStock if found, otherwise fall back to API response
-            onStockFetchedRef.current(availableStock || stockData.currentQuantity || 0, stockData.currentValue || 0);
+            const finalQty = hasWarehouseStocks ? availableStock : (stockData.currentQuantity || 0);
+            onStockFetchedRef.current(finalQty, stockData.currentValue || 0);
           }
         }
       } catch (error) {
@@ -523,10 +522,11 @@ const ItemDropdown = ({ rowId, value, onChange, warehouse, onStockFetched, userW
     const availableBelow = window.innerHeight - rect.bottom - 16;
     const availableAbove = rect.top - 16;
     const openUpwards = availableBelow < 280 && availableAbove > availableBelow;
-    const dynamicMaxHeight = Math.max(220, Math.min(openUpwards ? availableAbove - 60 : availableBelow - 60, 600));
+    const dynamicMaxHeight = Math.max(200, Math.min(openUpwards ? availableAbove - 60 : availableBelow - 60, 500));
 
     setDropdownPos({
-      top: openUpwards ? Math.max(10, rect.top - dynamicMaxHeight - 60) : rect.bottom + 6,
+      top: openUpwards ? undefined : rect.bottom + 6,
+      bottom: openUpwards ? window.innerHeight - rect.top + 6 : undefined,
       left: rect.left,
       width: Math.max(rect.width, 500),
       maxHeight: dynamicMaxHeight,
@@ -604,36 +604,11 @@ const ItemDropdown = ({ rowId, value, onChange, warehouse, onStockFetched, userW
     }, 0);
     }
     
-    // Find stock for the specific warehouse using warehouse mapping
-    // Use warehouse mapping to normalize target warehouse name
-    const normalizedTargetWarehouse = mapWarehouse(targetWarehouse);
-    const targetWarehouseLower = normalizedTargetWarehouse.toLowerCase().trim();
-    
-    const warehouseStock = item.warehouseStocks.find(ws => {
-      if (!ws.warehouse) return false;
-      
-      // Normalize the stock warehouse name using the same mapping
-      const normalizedStockWarehouse = mapWarehouse(ws.warehouse.toString());
-      const wsWarehouse = normalizedStockWarehouse.toLowerCase().trim();
-      
-      // Exact match
-      if (wsWarehouse === targetWarehouseLower) return true;
-      
-      // Base name match (e.g., "kannur" matches "kannur branch")
-      const wsBase = wsWarehouse.replace(/\s*(branch|warehouse)\s*$/i, "").trim();
-      const targetBase = targetWarehouseLower.replace(/\s*(branch|warehouse)\s*$/i, "").trim();
-      if (wsBase && targetBase && wsBase === targetBase) return true;
-      
-      // Partial match
-      if (wsWarehouse.includes(targetWarehouseLower) || targetWarehouseLower.includes(wsWarehouse)) {
-        return true;
-      }
-      
-      return false;
-    });
+    // Find stock for the specific warehouse with exact-match priority
+    const warehouseStock = findMatchingWarehouseStock(item.warehouseStocks, targetWarehouse);
     
     if (warehouseStock) {
-      return typeof warehouseStock.stockOnHand === 'number' ? warehouseStock.stockOnHand : 0;
+      return typeof warehouseStock.stockOnHand === 'number' ? warehouseStock.stockOnHand : (parseFloat(warehouseStock.stockOnHand) || 0);
     }
     
     return 0;
@@ -645,6 +620,7 @@ const ItemDropdown = ({ rowId, value, onChange, warehouse, onStockFetched, userW
       style={{
         position: "fixed",
         top: dropdownPos.top,
+        bottom: dropdownPos.bottom,
         left: dropdownPos.left,
         width: dropdownPos.width,
         zIndex: 999999,
@@ -824,10 +800,15 @@ const InventoryAdjustmentCreate = () => {
   });
   const [account, setAccount] = useState("Cost of Goods Sold");
   const [reason, setReason] = useState("");
-  const [branch, setBranch] = useState("Head Office");
-  // Set warehouse to user's warehouse if not admin, otherwise default to "Warehouse"
+  const [branch, setBranch] = useState(() => {
+    if (userWarehouse) {
+      return userWarehouse;
+    }
+    return "Head Office";
+  });
+  // Set warehouse to user's active warehouse (Head Office maps to Warehouse)
   const [warehouse, setWarehouse] = useState(() => {
-    if (!isAdmin && userWarehouse) {
+    if (userWarehouse && userWarehouse !== "Head Office") {
       return userWarehouse;
     }
     return "Warehouse";
@@ -875,13 +856,6 @@ const InventoryAdjustmentCreate = () => {
     "Other",
   ];
   
-  // Warehouse options
-  const warehouseOptions = [
-    "Warehouse",
-    "Main Warehouse",
-    "Head Office",
-  ];
-  
   // Branch options
   const branchOptions = [
     "Calicut",
@@ -903,6 +877,15 @@ const InventoryAdjustmentCreate = () => {
     "Vadakara Branch",
     "Warehouse",
   ];
+
+  // Warehouse options (include all branch warehouses + standard warehouses so selected branch always displays)
+  const warehouseOptions = Array.from(new Set([
+    "Warehouse",
+    "Main Warehouse",
+    "Head Office",
+    ...branchOptions.map(b => (b === "Head Office" ? "Warehouse" : mapWarehouse(b) || b)),
+    ...(warehouse ? [warehouse] : []),
+  ]));
   
   // Refetch stock when warehouse changes (only for existing items, NOT in edit mode)
   const prevWarehouseRef = useRef(warehouse);
@@ -947,28 +930,9 @@ const InventoryAdjustmentCreate = () => {
             let availableStock = 0;
             
             if (stockData.warehouseStocks && Array.isArray(stockData.warehouseStocks)) {
-              // Use warehouse mapping to normalize warehouse name
-              const normalizedWarehouse = mapWarehouse(warehouse || "");
-              const warehouseLower = normalizedWarehouse.toLowerCase().trim();
-              
-              const matchingStock = stockData.warehouseStocks.find(ws => {
-                if (!ws.warehouse) return false;
-                
-                // Normalize the stock warehouse name using the same mapping
-                const normalizedStockWarehouse = mapWarehouse(ws.warehouse.toString());
-                const wsLower = normalizedStockWarehouse.toLowerCase().trim();
-                
-                return wsLower === warehouseLower || wsLower.includes(warehouseLower) || warehouseLower.includes(wsLower);
-              });
-              
+              const matchingStock = findMatchingWarehouseStock(stockData.warehouseStocks, warehouse);
               if (matchingStock) {
                 availableStock = parseFloat(matchingStock.stockOnHand) || 0;
-              } else {
-                // Fallback: use first warehouse with stock
-                if (stockData.warehouseStocks.length > 0) {
-                  const firstWarehouse = stockData.warehouseStocks[0];
-                  availableStock = parseFloat(firstWarehouse.stockOnHand) || 0;
-                }
               }
             }
             
@@ -1204,22 +1168,7 @@ const InventoryAdjustmentCreate = () => {
                     let matchedWarehouse = null;
                     
                     if (stockData.warehouseStocks && Array.isArray(stockData.warehouseStocks)) {
-                      // Use warehouse mapping to normalize warehouse name
-                      const normalizedWarehouse = mapWarehouse(warehouse || "");
-                      const warehouseLower = normalizedWarehouse.toLowerCase().trim();
-                      console.log(`🔍 Looking for warehouse: "${warehouse}" (normalized: "${warehouseLower}")`);
-                      
-                      const matchingStock = stockData.warehouseStocks.find(ws => {
-                        if (!ws.warehouse) return false;
-                        
-                        // Normalize the stock warehouse name using the same mapping
-                        const normalizedStockWarehouse = mapWarehouse(ws.warehouse.toString());
-                        const wsLower = normalizedStockWarehouse.toLowerCase().trim();
-                        
-                        const matches = wsLower === warehouseLower || wsLower.includes(warehouseLower) || warehouseLower.includes(wsLower);
-                        console.log(`   Checking "${ws.warehouse}" (normalized: "${wsLower}") - matches: ${matches}`);
-                        return matches;
-                      });
+                      const matchingStock = findMatchingWarehouseStock(stockData.warehouseStocks, warehouse);
                       
                       if (matchingStock) {
                         availableStock = parseFloat(matchingStock.stockOnHand) || 0;
@@ -1227,16 +1176,6 @@ const InventoryAdjustmentCreate = () => {
                         console.log(`✅ Found matching warehouse: "${matchedWarehouse}", Stock: ${availableStock}`);
                       } else {
                         console.log(`❌ No matching warehouse found for "${warehouse}"`);
-                        // If no match, try to use the first warehouse with stock
-                        if (stockData.warehouseStocks.length > 0) {
-                          const firstWarehouse = stockData.warehouseStocks[0];
-                          const stockOnHand = parseFloat(firstWarehouse.stockOnHand) || 0;
-                          if (stockOnHand > 0) {
-                            availableStock = stockOnHand;
-                            matchedWarehouse = firstWarehouse.warehouse;
-                            console.log(`⚠️ Using first warehouse with stock: "${matchedWarehouse}", Stock: ${availableStock}`);
-                          }
-                        }
                       }
                     }
                     

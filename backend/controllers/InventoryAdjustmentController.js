@@ -310,6 +310,37 @@ const adjustItemStockByName = async (itemGroupId, itemName, quantityAdjustment, 
   };
 };
 
+// Helper: find matching warehouseStock entry with strict priority:
+// 1. Exact match (prevents stray entries like "-Kalpetta Branch" from shadowing "Kalpetta Branch")
+// 2. Base-name match (ignoring trailing "branch"/"warehouse")
+// 3. Partial match fallback
+const findMatchingWarehouseStock = (warehouseStocks, targetWarehouse) => {
+  if (!Array.isArray(warehouseStocks) || warehouseStocks.length === 0) return null;
+  const targetLower = (targetWarehouse || "Warehouse").toString().trim().toLowerCase();
+  const targetBase = targetLower.replace(/\s*(branch|warehouse)\s*$/i, "").trim();
+
+  const exact = warehouseStocks.find(
+    ws => ws.warehouse && ws.warehouse.toString().trim().toLowerCase() === targetLower
+  );
+  if (exact) return exact;
+
+  if (targetBase) {
+    const baseMatch = warehouseStocks.find(ws => {
+      if (!ws.warehouse) return false;
+      const wsLower = ws.warehouse.toString().trim().toLowerCase();
+      const wsBase = wsLower.replace(/\s*(branch|warehouse)\s*$/i, "").trim();
+      return wsBase && wsBase === targetBase;
+    });
+    if (baseMatch) return baseMatch;
+  }
+
+  return warehouseStocks.find(ws => {
+    if (!ws.warehouse) return false;
+    const wsLower = ws.warehouse.toString().trim().toLowerCase();
+    return wsLower.includes(targetLower) || targetLower.includes(wsLower);
+  }) || null;
+};
+
 // Get current stock for an item
 const getCurrentStock = async (itemIdValue, warehouseName, itemName = null, itemGroupId = null, itemSku = null) => {
   const targetWarehouse = warehouseName?.trim() || "Warehouse";
@@ -318,16 +349,7 @@ const getCurrentStock = async (itemIdValue, warehouseName, itemName = null, item
   if (itemIdValue && itemIdValue !== null && itemIdValue !== "null" && mongoose.isValidObjectId(itemIdValue)) {
     const shoeItem = await ShoeItem.findById(itemIdValue);
     if (shoeItem) {
-      const targetWarehouseLower = targetWarehouse.trim().toLowerCase();
-      let warehouseStock = shoeItem.warehouseStocks?.find(ws => {
-        if (!ws.warehouse) return false;
-        const wsLower = ws.warehouse.toString().trim().toLowerCase();
-        return wsLower === targetWarehouseLower || wsLower.includes(targetWarehouseLower) || targetWarehouseLower.includes(wsLower);
-      });
-
-      if (!warehouseStock && shoeItem.warehouseStocks && shoeItem.warehouseStocks.length > 0) {
-        warehouseStock = shoeItem.warehouseStocks[0];
-      }
+      const warehouseStock = findMatchingWarehouseStock(shoeItem.warehouseStocks, targetWarehouse);
 
       return {
         success: true,
@@ -350,16 +372,7 @@ const getCurrentStock = async (itemIdValue, warehouseName, itemName = null, item
       });
 
       if (item) {
-        const targetWarehouseLower = targetWarehouse.trim().toLowerCase();
-        let warehouseStock = item.warehouseStocks?.find(ws => {
-          if (!ws.warehouse) return false;
-          const wsLower = ws.warehouse.toString().trim().toLowerCase();
-          return wsLower === targetWarehouseLower || wsLower.includes(targetWarehouseLower) || targetWarehouseLower.includes(wsLower);
-        });
-
-        if (!warehouseStock && item.warehouseStocks && item.warehouseStocks.length > 0) {
-          warehouseStock = item.warehouseStocks[0];
-        }
+        const warehouseStock = findMatchingWarehouseStock(item.warehouseStocks, targetWarehouse);
 
         return {
           success: true,
