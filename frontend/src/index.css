@@ -346,7 +346,8 @@ button.action-delete-btn:hover {
   header:not(#printable-invoice header):not(#printable-daybook header),
   footer,
   .sidebar,
-  [class*="sidebar"],
+  /* Elements inside body only: body itself carries sidebar-open/sidebar-closed */
+  body [class*="sidebar"],
   button,
   .no-print {
     display: none !important;

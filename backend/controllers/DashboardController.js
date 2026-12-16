@@ -31,6 +31,19 @@ const STORE_LIST = [
 
 const STORE_LOC_CODES = STORE_LIST.map((s) => s.locCode);
 
+// Head office, office, production and the warehouses. They have no rentals
+// (TWS) or daybook, but admins record income and expenses against them.
+const DEPT_LIST = [
+  { locName: "HEAD OFFICE01", locCode: "759" },
+  { locName: "Office", locCode: "102" },
+  { locName: "Production", locCode: "101" },
+  { locName: "Warehouse", locCode: "858" },
+  { locName: "WAREHOUSE", locCode: "103" },
+];
+const DEPT_LOC_CODES = new Set(DEPT_LIST.map((d) => d.locCode));
+const ALL_LOCATIONS = [...STORE_LIST, ...DEPT_LIST];
+const ALL_LOC_CODES = ALL_LOCATIONS.map((s) => s.locCode);
+
 const SHORT_NAME_MAP = {
   "G-Edappal": "G-EDP",
   "G-Edappally": "G-EDY",
@@ -52,6 +65,11 @@ const SHORT_NAME_MAP = {
   "Z-Edapally": "Z-EDY",
   "Z-Kottakkal": "Z-KTL",
   "Z-Perinthalmanna": "Z-PMN",
+  "HEAD OFFICE01": "HO",
+  Office: "OFFICE",
+  Production: "PROD",
+  Warehouse: "WH-858",
+  WAREHOUSE: "WH-103",
 };
 
 const EXPENSE_CATS = new Set([
@@ -82,6 +100,30 @@ const EXPENSE_CATS = new Set([
   "incentive",
   "write off",
 ]);
+
+// TWS gives one cash/razorpay/bank/UPI split for the whole RentOut payment,
+// which covers both the security deposit and the balance payable. Share each
+// part across the modes in the ratio the customer paid (as the Income & Expense
+// report does), so each part keeps its own total and no mode is counted twice.
+const PAYMENT_MODES = ["cash", "rbl", "bank", "upi"];
+const round2 = (n) => Math.round(n * 100) / 100;
+const splitAmountByModes = (amount, paid) => {
+  const paidTotal = PAYMENT_MODES.reduce((s, m) => s + (paid[m] || 0), 0);
+  if (!amount || paidTotal <= 0) return { cash: amount || 0, rbl: 0, bank: 0, upi: 0 };
+  const split = {};
+  PAYMENT_MODES.forEach((m) => {
+    split[m] = round2((amount * (paid[m] || 0)) / paidTotal);
+  });
+  // Put the rounding leftover on the largest mode so the parts add up to amount exactly
+  const largest = PAYMENT_MODES.reduce((a, b) => (Math.abs(split[b]) > Math.abs(split[a]) ? b : a));
+  split[largest] = round2(split[largest] + amount - PAYMENT_MODES.reduce((s, m) => s + split[m], 0));
+  return split;
+};
+const addModes = (totals, parts) => {
+  PAYMENT_MODES.forEach((m) => {
+    totals[m] += parts[m];
+  });
+};
 
 const safeDbQuery = async (fn, fallback) => {
   try {
@@ -258,7 +300,7 @@ export const getDashboardSummary = async (req, res) => {
       eUpi = 0;
 
     const storeTotals = {};
-    STORE_LOC_CODES.forEach((lc) => {
+    ALL_LOC_CODES.forEach((lc) => {
       storeTotals[lc] = {
         incTotals: { cash: 0, rbl: 0, bank: 0, upi: 0 },
         retTotals: { cash: 0, rbl: 0, bank: 0, upi: 0 },
@@ -294,16 +336,26 @@ export const getDashboardSummary = async (req, res) => {
         const security = Number(item.securityAmount || 0);
         const advance = Number(item.advanceAmount || 0);
         const balancePayable = Number(item.invoiceAmount || 0) - advance;
+        const paid = {
+          cash: Number(item.rentoutCashAmount || 0),
+          rbl: Number(item.rblRazorPay || 0),
+          bank: Number(item.rentoutBankAmount || 0),
+          upi: Number(item.rentoutUPIAmount || 0),
+        };
         if (security > 0 || item.securityAmount) {
-          retCash += security;
-          if (storeTotals[lc]) {
-            storeTotals[lc].retTotals.cash += security;
-          }
+          const ret = splitAmountByModes(security, paid);
+          retCash += ret.cash;
+          retRbl += ret.rbl;
+          retBank += ret.bank;
+          retUpi += ret.upi;
+          if (storeTotals[lc]) addModes(storeTotals[lc].retTotals, ret);
         }
-        iCash += balancePayable;
-        if (storeTotals[lc]) {
-          storeTotals[lc].incTotals.cash += balancePayable;
-        }
+        const inc = splitAmountByModes(balancePayable, paid);
+        iCash += inc.cash;
+        iRbl += inc.rbl;
+        iBank += inc.bank;
+        iUpi += inc.upi;
+        if (storeTotals[lc]) addModes(storeTotals[lc].incTotals, inc);
       });
 
       // Cancel -> Expense
@@ -327,11 +379,9 @@ export const getDashboardSummary = async (req, res) => {
       });
     });
 
-    // 5. Process Mongo Txns (Store Level only)
-    const DEPT_CODES = new Set(["759", "102", "101", "858", "103"]);
+    // 5. Process Mongo Txns: store entries and admin entries, at stores and
+    // departments alike
     (mongoTxns || []).forEach((t) => {
-      if (t.isAdminLevel) return;
-      if (DEPT_CODES.has(t.locCode)) return;
       const tp = (t.type || "").toLowerCase();
       const sub = (t.subCategory || "").toLowerCase().trim();
       const cat = (t.category || "").toLowerCase().trim();
@@ -433,7 +483,7 @@ export const getDashboardSummary = async (req, res) => {
       upi: iUpi - Math.abs(eUpi),
     };
 
-    STORE_LOC_CODES.forEach((lc) => {
+    ALL_LOC_CODES.forEach((lc) => {
       const st = storeTotals[lc];
       st.netTotals = {
         cash: st.incTotals.cash - st.expTotals.cash,
@@ -444,13 +494,13 @@ export const getDashboardSummary = async (req, res) => {
     });
 
     // 6. Chart Data
-    const perStoreData = STORE_LOC_CODES.map((lc) => {
-      const store = STORE_LIST.find((s) => s.locCode === lc);
+    const perStoreData = ALL_LOC_CODES.map((lc) => {
+      const store = ALL_LOCATIONS.find((s) => s.locCode === lc);
       const storeName = store?.locName || lc;
       const shortName = SHORT_NAME_MAP[storeName] || storeName;
 
       const sData = twsByStore[lc] || { booking: [], rentout: [], delete: [] };
-      const sMgTxns = (mongoTxns || []).filter((t) => t.locCode === lc && !t.isAdminLevel);
+      const sMgTxns = (mongoTxns || []).filter((t) => t.locCode === lc);
 
       let sInc = 0,
         sExp = 0;
@@ -560,7 +610,9 @@ export const getDashboardSummary = async (req, res) => {
         expense: Math.abs(sExp),
         expenseLimit: sExpLimit,
       };
-    });
+    })
+      // A department gets a bar only when something was recorded against it
+      .filter((d) => !DEPT_LOC_CODES.has(d.locCode) || d.income || d.expense || d.expenseLimit);
 
     const result = {
       closedStores: nextClosedStores,

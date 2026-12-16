@@ -265,7 +265,8 @@ const Nav = () => {
     const isInAllowedList = salesInventoryAccessConfig.allowedEmails
         .map(email => email.toLowerCase())
         .includes(userEmail);
-    const hasSalesInventoryAccess = isAdmin || isInAllowedList;
+    // Logins made from Add New Store carry salesInventoryAccess; older ones are on the list
+    const hasSalesInventoryAccess = isAdmin || isInAllowedList || currentuser?.salesInventoryAccess === true;
 
     const menu = buildMenu(currentuser, {
         isAdminOrSuperAdmin,

@@ -1296,20 +1296,38 @@ const Datewisedaybook = () => {
 
     const storeName = selectedStore === "all" ? "All_Branches" : selectedStore === "multi" ? "Multiple_Branches" : (AllLoation.find(loc => loc.locCode === currentusers.locCode)?.locName || currentusers.locCode || "Store").replace(/[^a-zA-Z0-9]/g, "_");
     const dateRange = fromDate === toDate ? fromDate : `${fromDate}_to_${toDate}`;
+    const storeLabel = selectedStore === "all" ? "All Branches"
+      : selectedStore === "multi" ? "Multiple Branches"
+      : selectedStore === "all_departments" ? "All Departments"
+      : (AllLoation.find(loc => loc.locCode === currentusers.locCode)?.locName || currentusers.locCode || "Store");
+    const dateLabel = fromDate === toDate ? fromDate : `${fromDate} to ${toDate}`;
 
+    // The page shows the table in a 600px-high scroll box with a fixed minimum
+    // width (inline styles, copied along with the HTML). Undo both so every row
+    // prints and the columns fit the page; leave out the on-screen buttons.
     w.document.write(`
     <html>
       <head>
         <title>financial_summary_${storeName}_${dateRange}</title>
         <style>
-          @page { margin: 10mm; }
-          body  { font-family: Arial, sans-serif; }
-          table { width: 100%; border-collapse: collapse; }
-          th,td { border: 1px solid #000; padding: 4px; white-space: nowrap; }
+          @page { size: A4 landscape; margin: 8mm; }
+          body  { font-family: Arial, sans-serif; font-size: 9px; margin: 0; }
+          h1    { font-size: 13px; margin: 0 0 6px; }
+          div   { max-height: none !important; overflow: visible !important; }
+          table { width: 100% !important; min-width: 0 !important; border-collapse: collapse; }
+          thead, tfoot, tr { position: static !important; }
+          thead { display: table-header-group; }
+          tfoot { display: table-row-group; }
+          th, td { border: 1px solid #000; padding: 3px 4px; font-size: 9px; white-space: normal !important; word-break: break-word; vertical-align: top; }
+          th    { background: #e5e7eb; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
           tr    { break-inside: avoid; }
+          button { display: none !important; }
         </style>
       </head>
-      <body>${tableHtml}</body>
+      <body>
+        <h1>Financial Summary · ${storeLabel} · ${dateLabel}</h1>
+        ${tableHtml}
+      </body>
     </html>
   `);
     w.document.close();

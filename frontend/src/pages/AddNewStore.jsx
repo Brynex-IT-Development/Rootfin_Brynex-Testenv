@@ -114,6 +114,8 @@ const AddNewStore = () => {
             role: role || undefined,
             allowedLocCodes: role === "cluster_manager" ? allowedLocCodes : [],
             password,
+            // A new store's login gets every module, Sales & Inventory included
+            salesInventoryAccess: true,
         };
 
         try {

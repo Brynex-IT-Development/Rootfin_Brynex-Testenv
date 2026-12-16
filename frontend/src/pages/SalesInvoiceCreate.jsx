@@ -38,6 +38,29 @@ const getItemKey = (itemData) => {
   return key ? String(key) : null;
 };
 
+// A tax rate written as "GST12 [12%]", "12%" or 12
+const parseTaxRate = (taxRateValue) => {
+  if (!taxRateValue) return null;
+  const taxRateStr = String(taxRateValue);
+  const bracketMatch = taxRateStr.match(/\[(\d+(?:\.\d+)?)%?\]/);
+  if (bracketMatch) return parseFloat(bracketMatch[1]);
+  const taxRate = parseFloat(taxRateStr.replace(/[^\d.]/g, ''));
+  return isNaN(taxRate) ? null : taxRate;
+};
+
+// The GST an item is set up with in the item master, or null
+const getItemTax = (itemData) => {
+  if (itemData?.taxRateIntra) {
+    const rate = parseTaxRate(itemData.taxRateIntra);
+    return rate === null ? null : { rate, isInterState: false };
+  }
+  if (itemData?.taxRateInter) {
+    const rate = parseTaxRate(itemData.taxRateInter);
+    return rate === null ? null : { rate, isInterState: true };
+  }
+  return null;
+};
+
 // Stock an item has for sale in the given warehouse ("Warehouse" means all
 // warehouses combined)
 const getStockForWarehouse = (itemData, warehouse) => {
@@ -335,34 +358,40 @@ const ItemDropdown = ({ rowId, value, onChange, warehouse, onNewItem, isStoreUse
     return Math.max(0, getRemainingStock(item) - ownQty);
   };
 
-  // Auto-select when only one item matches (for barcode scanning)
+  // A barcode scan types the item's SKU into the search box. The item whose SKU
+  // is exactly the scanned code is picked even when other items also contain
+  // that text (SH101 vs SH1010); failing that, the only matching item is.
+  const scannedCode = searchTerm.trim().toLowerCase();
+  const skuMatch = scannedCode
+    ? filteredItems.find((item) => (item.sku || "").trim().toLowerCase() === scannedCode) || null
+    : null;
+  const scanPick = skuMatch || (filteredItems.length === 1 && !selectedItem ? filteredItems[0] : null);
+
+  // Scanners that send no Enter: pick once the code stops changing for 300ms
+  const selectItemRef = useRef(null);
   useEffect(() => {
-    // Only auto-select if:
-    // 1. Dropdown is open
-    // 2. There's a search term (user typed/scanned something)
-    // 3. Exactly 1 filtered item
-    // 4. Item is not already selected
-    // 5. Item still has stock left for this row
-    if (isOpen && searchTerm && searchTerm.length >= 3 && filteredItems.length === 1 && !selectedItem && getRemainingStock(filteredItems[0]) > 0) {
-      console.log(`🎯 INVOICE AUTO-SELECT: Only 1 item matches "${searchTerm}"`);
-      console.log(`   Item:`, filteredItems[0]);
-      
-      // Auto-select after 300ms to ensure user finished typing
-      const timer = setTimeout(() => {
-        console.log(`✅ INVOICE AUTO-SELECTING single match:`, filteredItems[0]);
-        handleSelectItem(filteredItems[0]);
-      }, 300);
-      
-      return () => clearTimeout(timer);
-    }
-  }, [isOpen, searchTerm, filteredItems, selectedItem]);
+    if (!isOpen || scannedCode.length < 3 || !scanPick) return;
+    if (getRemainingStock(scanPick) <= 0) return;
+    const timer = setTimeout(() => selectItemRef.current(scanPick), 300);
+    return () => clearTimeout(timer);
+  }, [isOpen, scannedCode, scanPick]);
 
   const handleSelectItem = (item) => {
     if (getRemainingStock(item) <= 0) return;
+    // The row shows what the invoice holds (the value prop), not this pick: an
+    // item already on the invoice goes to its own row, leaving this one as it was
     onChange(item);
-    setSelectedItem(item);
     setIsOpen(false);
     setSearchTerm("");
+  };
+  selectItemRef.current = handleSelectItem;
+
+  // Scanners end the code with Enter: pick the item straight away
+  const handleSearchKeyDown = (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    const pick = skuMatch || (filteredItems.length === 1 ? filteredItems[0] : null);
+    if (pick) handleSelectItem(pick);
   };
 
   const getStockInWarehouse = (item, targetWarehouse, isStoreUserParam = false) => {
@@ -411,6 +440,7 @@ const ItemDropdown = ({ rowId, value, onChange, warehouse, onNewItem, isStoreUse
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
+            onKeyDown={handleSearchKeyDown}
             placeholder="Search items..."
             className="h-7 w-full border-none bg-transparent text-sm text-[#111827] outline-none placeholder:text-[#9ca3af]"
             onClick={(e) => e.stopPropagation()}
@@ -1201,52 +1231,38 @@ const SalesInvoiceCreate = () => {
   };
 
   // Calculate GST for a single line item (similar to Bills.jsx)
+  // The Tax column option matching the item master's GST ("" when there is
+  // none), so a picked item shows its GST and the row can then change it
+  const getTaxOptionIdForItem = (itemData) => {
+    const itemTax = getItemTax(itemData);
+    if (!itemTax) return "";
+    const option = taxOptions.find((t) => Number(t.rate) === itemTax.rate);
+    return option ? option.id : "";
+  };
+
   const calculateGSTLineItem = (item, discountConfig, allTaxOptions) => {
     const quantity = parseFloat(item.quantity) || 0;
     const rate = parseFloat(item.rate) || 0;
     // Calculate total amount (inclusive of tax) using round2 to avoid floating-point errors
     const roundedTotalAmount = round2(quantity * rate);
 
-    const extractTaxRate = (taxRateValue) => {
-      if (!taxRateValue) return null;
-      const taxRateStr = String(taxRateValue);
-      const bracketMatch = taxRateStr.match(/\[(\d+(?:\.\d+)?)%?\]/);
-      if (bracketMatch) {
-        return parseFloat(bracketMatch[1]);
-      }
-      const numberMatch = taxRateStr.replace(/[^\d.]/g, '');
-      const taxRate = parseFloat(numberMatch);
-      return isNaN(taxRate) ? null : taxRate;
-    };
-
     const selectedTax = allTaxOptions.find(t => t.id === item.tax);
-    
+    const itemTax = getItemTax(item.itemData);
+
     let taxPercent = 0;
     let cgstPercent = 0;
     let sgstPercent = 0;
     let igstPercent = 0;
     let isInterState = false;
 
-    const itemData = item.itemData;
-    let itemTaxRate = null;
-    let itemIsInterState = false;
-
-    if (itemData) {
-      if (itemData.taxRateIntra) {
-        itemTaxRate = extractTaxRate(itemData.taxRateIntra);
-        itemIsInterState = false;
-      } else if (itemData.taxRateInter) {
-        itemTaxRate = extractTaxRate(itemData.taxRateInter);
-        itemIsInterState = true;
-      }
-    }
-
-    if (itemTaxRate !== null) {
-      taxPercent = itemTaxRate;
-      isInterState = itemIsInterState;
-    } else if (selectedTax && selectedTax.rate !== undefined && selectedTax.rate > 0) {
-      taxPercent = selectedTax.rate;
-      isInterState = false;
+    if (selectedTax) {
+      // The tax picked in the row's Tax column wins over the item master's.
+      // Out of Scope / Non-GST Supply have no rate: no GST.
+      taxPercent = Number(selectedTax.rate) || 0;
+      isInterState = itemTax ? itemTax.isInterState : false;
+    } else if (itemTax) {
+      taxPercent = itemTax.rate;
+      isInterState = itemTax.isInterState;
     } else if (item.tax) {
       // Try to extract tax rate from tax string (e.g., "GST 5%" -> 5)
       const taxStr = String(item.tax);
@@ -1455,7 +1471,10 @@ const SalesInvoiceCreate = () => {
     const finalTotal = round2(subTotal - discountAmount - tdsTcsAmount + adjustmentAmount);
 
     return {
+      // subTotal includes GST (prices are tax inclusive) and is what gets saved:
+      // returns divide by it. subTotalExclTax is what the summary shows.
       subTotal: subTotal.toFixed(2),
+      subTotalExclTax: baseAmount.toFixed(2),
       discountAmount: discountAmount.toFixed(2),
       taxBreakdown,
       totalTax: totalTax,
@@ -1467,6 +1486,13 @@ const SalesInvoiceCreate = () => {
   };
 
   const totals = calculateTotals();
+
+  // Split payment: what has been entered across the payment modes, and by how
+  // much it goes over the invoice total (0 or less when it doesn't)
+  const splitPaidTotal = round2(
+    Object.values(splitPaymentAmounts || {}).reduce((sum, v) => sum + (parseFloat(v) || 0), 0)
+  );
+  const splitExcess = round2(splitPaidTotal - (parseFloat(totals.finalTotal) || 0));
 
   const API_URL = baseUrl?.baseUrl?.replace(/\/$/, "") || "http://localhost:7000";
 
@@ -1865,6 +1891,28 @@ const SalesInvoiceCreate = () => {
     if (!isSplitPayment && (!paymentMethod || paymentMethod.length === 0)) {
       showStockAlert("Please select a payment method", 'error');
       return;
+    }
+
+    // Split amounts must add up to exactly the invoice total
+    if (isSplitPayment) {
+      if (Object.values(splitPaymentAmounts || {}).some((v) => (parseFloat(v) || 0) < 0)) {
+        showStockAlert("Split payment amounts cannot be negative", 'error');
+        return;
+      }
+      if (splitExcess > 0) {
+        showStockAlert(
+          `Split payment amounts (₹${splitPaidTotal.toFixed(2)}) exceed the invoice total (₹${totals.finalTotal}) by ₹${splitExcess.toFixed(2)}`,
+          'error'
+        );
+        return;
+      }
+      if (splitExcess < 0) {
+        showStockAlert(
+          `Split payment amounts (₹${splitPaidTotal.toFixed(2)}) are less than the invoice total (₹${totals.finalTotal}): ₹${(-splitExcess).toFixed(2)} is still to be split`,
+          'error'
+        );
+        return;
+      }
     }
 
     // Validate that all line items have required data
@@ -2705,6 +2753,7 @@ Customer Service Available`;
               itemData: itemData,
               rate: sellingPrice,
               size: itemData.size || extractSizeFromName(itemData.itemName),
+              tax: getTaxOptionIdForItem(itemData),
             };
           } else {
             updated = {
@@ -2797,6 +2846,21 @@ Customer Service Available`;
     );
   };
 
+  // Bulk popup: how many of an item can still be added. Stock here (all
+  // warehouses when none is picked), plus what the saved invoice already took
+  // out (edit mode), less what the invoice rows hold. The popup's own picks
+  // are taken off by the caller.
+  const getBulkFreeStock = (itemData) => {
+    const itemKey = getItemKey(itemData);
+    const stock = warehouse
+      ? getStockForWarehouse(itemData, warehouse)
+      : (itemData?.warehouseStocks || []).reduce(
+          (sum, ws) => sum + Math.max(0, parseFloat(ws.availableForSale) || parseFloat(ws.stockOnHand) || 0),
+          0
+        );
+    return Math.max(0, stock + getOriginalQty(itemKey) - getQtyInOtherRows(itemKey, null));
+  };
+
   const handleQuantityChange = (id, value) => {
     const quantity = Number(value) || 0;
 
@@ -2823,8 +2887,32 @@ Customer Service Available`;
       }
 
       handleLineItemChange(id, "quantity", limitedQuantity);
-    } else {
-      handleLineItemChange(id, "quantity", quantity);
+      return limitedQuantity;
+    }
+    handleLineItemChange(id, "quantity", quantity);
+    return quantity;
+  };
+
+  // An item already on the invoice is not given a second row: picking or
+  // scanning it again adds one to the row that holds it
+  const handleItemPicked = (rowId, itemData) => {
+    const itemKey = getItemKey(itemData);
+    const holdsItem = (line) => itemKey && getItemKey(line.itemData) === itemKey;
+    const holdingRow =
+      lineItems.find((line) => line.id === rowId && holdsItem(line)) ||
+      lineItems.find(holdsItem);
+
+    if (!holdingRow) {
+      handleLineItemChange(rowId, "item", itemData);
+      return;
+    }
+
+    const wantedQty = (parseFloat(holdingRow.quantity) || 0) + 1;
+    const newQty = handleQuantityChange(holdingRow.id, wantedQty);
+    // When stock ran out, handleQuantityChange has already said so
+    if (newQty >= wantedQty) {
+      const name = itemData.itemName || holdingRow.item || "This item";
+      showStockAlert(`${name} is already on the invoice, so its quantity is now ${newQty}`, 'success');
     }
   };
 
@@ -3031,39 +3119,8 @@ Customer Service Available`;
         console.log(`✅ Found item:`, foundItem);
         console.log(`📦 Warehouse stocks:`, foundItem.warehouseStocks);
         
-        // Get available stock using the same logic as display
-        // Use availableForSale if available, otherwise use stockOnHand
-        let availableStock = 0;
-        if (warehouse && foundItem.warehouseStocks && Array.isArray(foundItem.warehouseStocks)) {
-          const targetWarehouseLower = warehouse.toLowerCase().trim();
-          
-          if (targetWarehouseLower === "warehouse") {
-            // Show total stock from all warehouses
-            availableStock = foundItem.warehouseStocks.reduce((sum, ws) => {
-              const stock = parseFloat(ws.availableForSale) || parseFloat(ws.stockOnHand) || 0;
-              return sum + Math.max(0, stock);
-            }, 0);
-          } else {
-            // For specific warehouse, find matching warehouse stock
-            const normalizedTargetWarehouse = mapLocNameToWarehouse(warehouse);
-            const normalizedTargetWarehouseLower = normalizedTargetWarehouse.toLowerCase().trim();
-            
-            const matchingStock = foundItem.warehouseStocks.find(ws => {
-              if (!ws.warehouse) return false;
-              const normalizedStockWarehouse = mapLocNameToWarehouse(ws.warehouse.toString());
-              const stockWarehouse = normalizedStockWarehouse.toLowerCase().trim();
-              
-              return stockWarehouse === normalizedTargetWarehouseLower || 
-                     stockWarehouse.includes(normalizedTargetWarehouseLower) ||
-                     normalizedTargetWarehouseLower.includes(stockWarehouse);
-            });
-            
-            if (matchingStock) {
-              availableStock = parseFloat(matchingStock.availableForSale) || parseFloat(matchingStock.stockOnHand) || 0;
-            }
-          }
-        }
-        
+        // Stock left after what the invoice rows already hold
+        const availableStock = getBulkFreeStock(foundItem);
         console.log(`📊 Available stock for ${foundItem.itemName}: ${availableStock}`);
         
         // Check if item already in bulk list
@@ -3095,9 +3152,9 @@ Customer Service Available`;
             
             // Add new item
             console.log(`➕ Added new item ${foundItem.itemName}`);
+            // Same shape as an item clicked in the list: the whole item
             return [...prev, {
-              item: foundItem.itemName || "",
-              itemData: foundItem,
+              item: foundItem,
               quantity: 1,
               sku: foundItem.sku
             }];
@@ -3119,8 +3176,20 @@ Customer Service Available`;
       return;
     }
     
-    // Add all scanned items to line items
-    const newLineItems = bulkScannedItems.map(scanned => {
+    // Items already on the invoice get the scanned quantity added to their row
+    const toAdd = [];
+    for (const scanned of bulkScannedItems) {
+      const itemKey = getItemKey(scanned.item);
+      const holdingRow = itemKey && lineItems.find((line) => getItemKey(line.itemData) === itemKey);
+      if (holdingRow) {
+        handleQuantityChange(holdingRow.id, (parseFloat(holdingRow.quantity) || 0) + scanned.quantity);
+      } else {
+        toAdd.push(scanned);
+      }
+    }
+
+    // The rest go on new rows
+    const newLineItems = toAdd.map(scanned => {
       const item = scanned.item;
       const quantity = scanned.quantity;
       
@@ -3162,7 +3231,7 @@ Customer Service Available`;
         quantity: quantity.toString(),
         rate: rate.toFixed(2),
         discount: "0",
-        tax: "",
+        tax: getTaxOptionIdForItem(item),
         amount: amount.toFixed(2),
         availableStock: availableStock,
         sku: item.sku || "",
@@ -3548,7 +3617,7 @@ Customer Service Available`;
                             SIZE
                           </th>
                           <th className="w-28 px-2 py-3 text-center text-xs font-bold uppercase tracking-wider text-white">
-                            SUB CATEGORY
+                            QUANTITY
                           </th>
                           <th className="w-24 px-2 py-3 text-center text-xs font-bold uppercase tracking-wider text-white">
                             REMARKS
@@ -3603,7 +3672,7 @@ Customer Service Available`;
                                   <ItemDropdown
                                     rowId={item.id}
                                     value={item.itemData || item.item}
-                                    onChange={(value) => handleLineItemChange(item.id, "item", value)}
+                                    onChange={(value) => handleItemPicked(item.id, value)}
                                     warehouse={warehouse}
                                     onNewItem={storeAccess.isAdmin ? () => navigate("/shoe-sales/items/new") : undefined}
                                     isStoreUser={storeAccess.isStoreUser}
@@ -3904,6 +3973,15 @@ Customer Service Available`;
                         className="w-full min-w-0 h-9 rounded-none border border-[#E5E7EB] px-2 text-xs text-center text-[#111827] focus:border-[#8B5CF6] focus:outline-none"
                       />
                     </div>
+                    <div className={`col-span-3 text-xs ${
+                      splitExcess > 0 ? "font-semibold text-red-600" : splitExcess < 0 ? "font-semibold text-amber-600" : "font-semibold text-green-600"
+                    }`}>
+                      {splitExcess > 0
+                        ? `Split amounts exceed the total by ₹${splitExcess.toFixed(2)}`
+                        : splitExcess < 0
+                        ? `Entered ₹${splitPaidTotal.toFixed(2)} of ₹${totals.finalTotal} · ₹${(-splitExcess).toFixed(2)} still to split`
+                        : `Split matches the total ₹${totals.finalTotal}`}
+                    </div>
                   </div>
                 )}
               </div>
@@ -3912,9 +3990,9 @@ Customer Service Available`;
               <div className="flex items-center justify-between pt-1">
                 <div>
                   <div className="text-sm font-semibold text-[#111827]">Sub Total</div>
-                  <div className="text-xs text-[#9CA3AF]">(Tax inclusive)</div>
+                  <div className="text-xs text-[#9CA3AF]">(Excl. GST)</div>
                 </div>
-                <span className="text-sm font-semibold text-[#111827]">₹ {totals.subTotal}</span>
+                <span className="text-sm font-semibold text-[#111827]">₹ {totals.subTotalExclTax}</span>
               </div>
 
               {/* Tax Breakdown */}
@@ -4671,49 +4749,13 @@ Customer Service Available`;
                           return true;
                         })
                         .map((item) => {
-                          const isSelected = bulkScannedItems.some(s => s.item._id === item._id);
-                          
-                          // Calculate available stock
-                          let availableStock = 0;
-                          if (warehouse && item.warehouseStocks && Array.isArray(item.warehouseStocks)) {
-                            const targetWarehouseLower = warehouse.toLowerCase().trim();
-                            
-                            // If "Warehouse" is selected, show total stock from all warehouses
-                            if (targetWarehouseLower === "warehouse") {
-                              availableStock = item.warehouseStocks.reduce((sum, ws) => {
-                                const stock = parseFloat(ws.availableForSale) || parseFloat(ws.stockOnHand) || 0;
-                                return sum + Math.max(0, stock);
-                              }, 0);
-                            } else {
-                              // For specific warehouse, find matching warehouse stock
-                              // Use warehouse mapping to normalize target warehouse name
-                              const normalizedTargetWarehouse = mapLocNameToWarehouse(warehouse);
-                              const normalizedTargetWarehouseLower = normalizedTargetWarehouse.toLowerCase().trim();
-                              
-                              const matchingStock = item.warehouseStocks.find(ws => {
-                                if (!ws.warehouse) return false;
-                                
-                                // Normalize the stock warehouse name using the same mapping
-                                const normalizedStockWarehouse = mapLocNameToWarehouse(ws.warehouse.toString());
-                                const stockWarehouse = normalizedStockWarehouse.toLowerCase().trim();
-                                
-                                return stockWarehouse === normalizedTargetWarehouseLower || 
-                                       stockWarehouse.includes(normalizedTargetWarehouseLower) ||
-                                       normalizedTargetWarehouseLower.includes(stockWarehouse);
-                              });
-                              
-                              if (matchingStock) {
-                                availableStock = parseFloat(matchingStock.availableForSale) || parseFloat(matchingStock.stockOnHand) || 0;
-                              }
-                            }
-                          } else if (item.warehouseStocks && Array.isArray(item.warehouseStocks)) {
-                            // No warehouse selected - show total stock
-                            availableStock = item.warehouseStocks.reduce((sum, ws) => {
-                              const stock = parseFloat(ws.availableForSale) || parseFloat(ws.stockOnHand) || 0;
-                              return sum + Math.max(0, stock);
-                            }, 0);
-                          }
-                          
+                          const picked = bulkScannedItems.find(s => s.item._id === item._id);
+                          const isSelected = Boolean(picked);
+
+                          // Stock still free: less the invoice rows and this popup's picks
+                          const freeStock = getBulkFreeStock(item);
+                          const availableStock = Math.max(0, freeStock - (picked?.quantity || 0));
+
                           return (
                             <div
                               key={item._id}
@@ -4728,17 +4770,17 @@ Customer Service Available`;
                                 }
                               }}
                               className={`p-3 rounded-md transition-colors relative ${
-                                availableStock <= 0
+                                freeStock <= 0
                                   ? 'bg-[#fef2f2] border border-[#fecaca] cursor-not-allowed opacity-75'
-                                  : isSelected 
-                                  ? 'bg-[#f0f9ff] border border-[#bae6fd] cursor-pointer' 
+                                  : isSelected
+                                  ? 'bg-[#f0f9ff] border border-[#bae6fd] cursor-pointer'
                                   : 'hover:bg-[#f9fafb] border border-transparent cursor-pointer'
                               }`}
                             >
                               <div className="flex items-start justify-between">
                                 <div className="flex-1 pr-8">
                                   <div className={`font-medium text-sm ${
-                                    availableStock <= 0 
+                                    freeStock <= 0
                                       ? 'text-[#991b1b]'
                                       : 'text-[#1e293b]'
                                   }`}>
@@ -4750,12 +4792,12 @@ Customer Service Available`;
                                 </div>
                                 <div className="text-right ml-3">
                                   <div className="text-xs text-[#64748b]">Stock on Hand</div>
-                                  {availableStock <= 0 ? (
+                                  {freeStock <= 0 ? (
                                     <div className="text-sm font-medium text-[#ef4444]">
                                       No Stock
                                     </div>
                                   ) : (
-                                    <div className="text-sm font-medium text-[#10b981]">
+                                    <div className={`text-sm font-medium ${availableStock > 0 ? 'text-[#10b981]' : 'text-[#ef4444]'}`}>
                                       {availableStock.toFixed(2)} pcs
                                     </div>
                                   )}
@@ -4835,37 +4877,10 @@ Customer Service Available`;
                               value={scanned.quantity}
                               onChange={(e) => {
                                 const qty = parseInt(e.target.value) || 1;
-                                
-                                // Calculate available stock using same logic as display
-                                let availableStock = 0;
-                                if (warehouse && scanned.item.warehouseStocks && Array.isArray(scanned.item.warehouseStocks)) {
-                                  const targetWarehouseLower = warehouse.toLowerCase().trim();
-                                  
-                                  if (targetWarehouseLower === "warehouse") {
-                                    availableStock = scanned.item.warehouseStocks.reduce((sum, ws) => {
-                                      const stock = parseFloat(ws.availableForSale) || parseFloat(ws.stockOnHand) || 0;
-                                      return sum + Math.max(0, stock);
-                                    }, 0);
-                                  } else {
-                                    const normalizedTargetWarehouse = mapLocNameToWarehouse(warehouse);
-                                    const normalizedTargetWarehouseLower = normalizedTargetWarehouse.toLowerCase().trim();
-                                    
-                                    const matchingStock = scanned.item.warehouseStocks.find(ws => {
-                                      if (!ws.warehouse) return false;
-                                      const normalizedStockWarehouse = mapLocNameToWarehouse(ws.warehouse.toString());
-                                      const stockWarehouse = normalizedStockWarehouse.toLowerCase().trim();
-                                      
-                                      return stockWarehouse === normalizedTargetWarehouseLower || 
-                                             stockWarehouse.includes(normalizedTargetWarehouseLower) ||
-                                             normalizedTargetWarehouseLower.includes(stockWarehouse);
-                                    });
-                                    
-                                    if (matchingStock) {
-                                      availableStock = parseFloat(matchingStock.availableForSale) || parseFloat(matchingStock.stockOnHand) || 0;
-                                    }
-                                  }
-                                }
-                                
+
+                                // Stock left after what the invoice rows already hold
+                                const availableStock = getBulkFreeStock(scanned.item);
+
                                 // Limit to available stock
                                 const limitedQty = Math.min(Math.max(1, qty), availableStock);
                                 
@@ -4887,36 +4902,9 @@ Customer Service Available`;
                             />
                             <button
                               onClick={() => {
-                                // Calculate available stock using same logic as display
-                                let availableStock = 0;
-                                if (warehouse && scanned.item.warehouseStocks && Array.isArray(scanned.item.warehouseStocks)) {
-                                  const targetWarehouseLower = warehouse.toLowerCase().trim();
-                                  
-                                  if (targetWarehouseLower === "warehouse") {
-                                    availableStock = scanned.item.warehouseStocks.reduce((sum, ws) => {
-                                      const stock = parseFloat(ws.availableForSale) || parseFloat(ws.stockOnHand) || 0;
-                                      return sum + Math.max(0, stock);
-                                    }, 0);
-                                  } else {
-                                    const normalizedTargetWarehouse = mapLocNameToWarehouse(warehouse);
-                                    const normalizedTargetWarehouseLower = normalizedTargetWarehouse.toLowerCase().trim();
-                                    
-                                    const matchingStock = scanned.item.warehouseStocks.find(ws => {
-                                      if (!ws.warehouse) return false;
-                                      const normalizedStockWarehouse = mapLocNameToWarehouse(ws.warehouse.toString());
-                                      const stockWarehouse = normalizedStockWarehouse.toLowerCase().trim();
-                                      
-                                      return stockWarehouse === normalizedTargetWarehouseLower || 
-                                             stockWarehouse.includes(normalizedTargetWarehouseLower) ||
-                                             normalizedTargetWarehouseLower.includes(stockWarehouse);
-                                    });
-                                    
-                                    if (matchingStock) {
-                                      availableStock = parseFloat(matchingStock.availableForSale) || parseFloat(matchingStock.stockOnHand) || 0;
-                                    }
-                                  }
-                                }
-                                
+                                // Stock left after what the invoice rows already hold
+                                const availableStock = getBulkFreeStock(scanned.item);
+
                                 if (scanned.quantity >= availableStock) {
                                   showStockAlert(`⚠️ Only ${availableStock.toFixed(2)} pcs available`, 'warning');
                                   return;

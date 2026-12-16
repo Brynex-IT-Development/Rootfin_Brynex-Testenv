@@ -793,6 +793,9 @@ const SalesInvoiceDetail = () => {
   const computedTotalTax = lineItems.reduce((s, i) => s + (parseFloat(i.cgstAmount || 0)) + (parseFloat(i.sgstAmount || 0)) + (parseFloat(i.igstAmount || 0)), 0);
   const displaySubTotal = storedSubTotal > 0 ? storedSubTotal : computedSubTotal;
   const displayTotalTax = storedTotalTax > 0 ? storedTotalTax : computedTotalTax;
+  // Prices include GST, so the stored sub total does too; the summary lists
+  // GST under it, so it shows the sub total without GST
+  const displaySubTotalExclTax = Math.max(0, displaySubTotal - displayTotalTax);
   const displayFinalTotal = storedFinalTotal > 0 ? storedFinalTotal : (computedSubTotal - parseFloat(invoice.discountAmount || 0) - parseFloat(invoice.tdsTcsAmount || 0) + parseFloat(invoice.adjustmentAmount || 0));
 
   const itemsToDisplay = (invoice.lineItems && invoice.lineItems.length > 0) 
@@ -815,8 +818,8 @@ const SalesInvoiceDetail = () => {
               }
               
               nav, aside, header, footer,
-              .ml-64, .w-80, 
-              [class*="sidebar"],
+              .ml-64, .w-80,
+              body [class*="sidebar"],
               [class*="nav-"],
               .no-print {
                 display: none !important;
@@ -1287,7 +1290,7 @@ const SalesInvoiceDetail = () => {
                   <div className="space-y-2 p-5 bg-[#F9FAFB] border border-[#E5E7EB]">
                     <div className="flex justify-between text-xs py-1">
                       <span className="text-[#6B7280] font-medium">Sub Total</span>
-                      <span className="font-bold text-[#111827]">{formatCurrency(displaySubTotal)}</span>
+                      <span className="font-bold text-[#111827]">{formatCurrency(displaySubTotalExclTax)}</span>
                     </div>
 
                     {parseFloat(invoice.discountAmount || 0) > 0 && (

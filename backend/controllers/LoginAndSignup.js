@@ -15,7 +15,7 @@ const shareStoreBank = async (user) => {
 
 export const SignUp = async (req, res) => {
     try {
-        const { username, email, password, locCode, address, phone, gst, bankName, power, role, allowedLocCodes } = req.body;
+        const { username, email, password, locCode, address, phone, gst, bankName, power, role, allowedLocCodes, salesInventoryAccess } = req.body;
         console.log(username, email, password, locCode, address, phone, gst, power);
 
         if (!password) {
@@ -43,6 +43,7 @@ export const SignUp = async (req, res) => {
             bankName: bankName || '',
             role: role || null,
             allowedLocCodes: role === 'cluster_manager' ? (allowedLocCodes || []) : [],
+            salesInventoryAccess: salesInventoryAccess === true,
         });
 
         await newUser.save();
@@ -99,6 +100,7 @@ export const Login = async (req, res) => {
                 storeName: user.storeName || user.username,
                 storeId: user.storeId,
                 allowedLocCodes: user.allowedLocCodes || [],
+                salesInventoryAccess: user.salesInventoryAccess === true,
             },
         });
     } catch (error) {

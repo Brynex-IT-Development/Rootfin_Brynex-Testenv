@@ -17,6 +17,9 @@ const userSchema = new mongoose.Schema({
     storeName: { type: String, default: null },
     storeId: { type: String, default: null },
     allowedLocCodes: { type: [String], default: [] },
+    // Sales & Inventory menus. Logins made from Add New Store get them; older
+    // logins get them through the email list in salesInventoryAccess.json
+    salesInventoryAccess: { type: Boolean, default: false },
     createdAt: { type: Date, default: Date.now },
     updatedAt: { type: Date, default: Date.now },
 });

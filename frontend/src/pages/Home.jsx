@@ -34,6 +34,24 @@ const STORE_LIST = [
 
 const DEPT_CODES = new Set(["759", "102", "101", "858", "103"]);
 
+// TWS gives one cash/razorpay/bank/UPI split for the whole RentOut payment,
+// which covers both the security deposit and the balance payable. Share each
+// part across the modes in the ratio the customer paid (as the Income & Expense
+// report does), so each part keeps its own total and no mode is counted twice.
+const PAYMENT_MODES = ["cash", "rbl", "bank", "upi"];
+const round2 = (n) => Math.round(n * 100) / 100;
+const splitAmountByModes = (amount, paid) => {
+  const paidTotal = PAYMENT_MODES.reduce((s, m) => s + (paid[m] || 0), 0);
+  if (!amount || paidTotal <= 0) return { cash: amount || 0, rbl: 0, bank: 0, upi: 0 };
+  const split = {};
+  PAYMENT_MODES.forEach(m => { split[m] = round2(amount * (paid[m] || 0) / paidTotal); });
+  // Put the rounding leftover on the largest mode so the parts add up to amount exactly
+  const largest = PAYMENT_MODES.reduce((a, b) => (Math.abs(split[b]) > Math.abs(split[a]) ? b : a));
+  split[largest] = round2(split[largest] + amount - PAYMENT_MODES.reduce((s, m) => s + split[m], 0));
+  return split;
+};
+const addModes = (totals, parts) => { PAYMENT_MODES.forEach(m => { totals[m] += parts[m]; }); };
+
 // ── SKELETON PLACEHOLDERS (Facebook / Progressive style) ──────────────────────
 const CardSkeleton = () => (
   <div className="bg-white p-5 px-6 rounded-2xl border border-gray-100 shadow-sm flex flex-col animate-pulse">
@@ -105,6 +123,9 @@ const Dashboard = ({ isSidebarOpen }) => {
   const isClusterManager = (currentUser?.role || "").toLowerCase() === "cluster_manager";
   const clusterAllowedLocCodes = currentUser?.allowedLocCodes || [];
   const canSelectStore = isAdmin || isClusterManager || !currentUser?.locCode;
+  // Users placed at head office, office, production or a warehouse keep seeing
+  // all stores rather than just their department
+  const userLocIsDept = DEPT_CODES.has(String(currentUser?.locCode || ""));
 
   const [dateFrom, setDateFrom] = useState(() => {
     const d = new Date();
@@ -166,7 +187,7 @@ const Dashboard = ({ isSidebarOpen }) => {
   };
 
   useEffect(() => {
-    if (!canSelectStore && currentUser?.locCode) {
+    if (!canSelectStore && currentUser?.locCode && !userLocIsDept) {
       setSelectedStore(currentUser.locCode);
     }
   }, []);
@@ -192,8 +213,10 @@ const Dashboard = ({ isSidebarOpen }) => {
 
     const API_URL = baseUrl?.baseUrl?.replace(/\/$/, "") || "";
     const TWS_BASE = "https://rentalapi.rootments.live/api/GetBooking";
-    const DEPT_CODES = new Set(["759", "102", "101", "858", "103"]);
     const STORE_LOC_CODES = STORE_LIST.map(s => s.locCode).filter(lc => !DEPT_CODES.has(lc));
+    // Stores plus head office, office, production and the warehouses, where
+    // admins also record income and expenses
+    const ALL_LOC_CODES = STORE_LIST.map(s => s.locCode);
 
     const EXPENSE_CATS = new Set([
       "petty expenses", "staff reimbursement", "maintenance expenses", "telephone internet",
@@ -304,7 +327,7 @@ const Dashboard = ({ isSidebarOpen }) => {
         let eCash = 0, eRbl = 0, eBank = 0, eUpi = 0;
 
         const storeTotalsFallback = {};
-        STORE_LOC_CODES.forEach(lc => {
+        ALL_LOC_CODES.forEach(lc => {
           storeTotalsFallback[lc] = {
             incTotals: { cash: 0, rbl: 0, bank: 0, upi: 0 },
             retTotals: { cash: 0, rbl: 0, bank: 0, upi: 0 },
@@ -333,16 +356,20 @@ const Dashboard = ({ isSidebarOpen }) => {
             const security = Number(item.securityAmount || 0);
             const advance = Number(item.advanceAmount || 0);
             const balancePayable = Number(item.invoiceAmount || 0) - advance;
+            const paid = {
+              cash: Number(item.rentoutCashAmount || 0),
+              rbl: Number(item.rblRazorPay || 0),
+              bank: Number(item.rentoutBankAmount || 0),
+              upi: Number(item.rentoutUPIAmount || 0),
+            };
             if (security > 0 || item.securityAmount) {
-              retCash += security;
-              if (storeTotalsFallback[lc]) {
-                storeTotalsFallback[lc].retTotals.cash += security;
-              }
+              const ret = splitAmountByModes(security, paid);
+              retCash += ret.cash; retRbl += ret.rbl; retBank += ret.bank; retUpi += ret.upi;
+              if (storeTotalsFallback[lc]) addModes(storeTotalsFallback[lc].retTotals, ret);
             }
-            iCash += balancePayable;
-            if (storeTotalsFallback[lc]) {
-              storeTotalsFallback[lc].incTotals.cash += balancePayable;
-            }
+            const inc = splitAmountByModes(balancePayable, paid);
+            iCash += inc.cash; iRbl += inc.rbl; iBank += inc.bank; iUpi += inc.upi;
+            if (storeTotalsFallback[lc]) addModes(storeTotalsFallback[lc].incTotals, inc);
           });
           sData.delete.forEach(item => {
             const rbl = -Math.abs(Number(item.rblRazorPay || 0));
@@ -360,9 +387,8 @@ const Dashboard = ({ isSidebarOpen }) => {
           });
         });
 
+        // Store entries and admin entries, at stores and departments alike
         mongoTxns.forEach(t => {
-          if (t.isAdminLevel) return;
-          if (DEPT_CODES.has(t.locCode)) return;
           const tp = (t.type || "").toLowerCase();
           const sub = (t.subCategory || "").toLowerCase().trim();
           const cat = (t.category || "").toLowerCase().trim();
@@ -403,7 +429,7 @@ const Dashboard = ({ isSidebarOpen }) => {
           }
         });
 
-        STORE_LOC_CODES.forEach(lc => {
+        ALL_LOC_CODES.forEach(lc => {
           const st = storeTotalsFallback[lc];
           st.netTotals = {
             cash: st.incTotals.cash - st.expTotals.cash,
@@ -427,18 +453,20 @@ const Dashboard = ({ isSidebarOpen }) => {
             "G-Perinthalmanna": "G-PMN", "G-Perumbavoor": "G-PBV", "G-Thrissur": "G-TCR",
             "G-Vadakara": "G-VDK", "G-Chavakkad": "G-CVD", "G-Calicut": "G-CLT",
             "SG-Trivandrum": "SG-TVM", "Z-Edappal": "Z-EDP", "Z-Edapally": "Z-EDY",
-            "Z-Kottakkal": "Z-KTL", "Z-Perinthalmanna": "Z-PMN"
+            "Z-Kottakkal": "Z-KTL", "Z-Perinthalmanna": "Z-PMN",
+            "HEAD OFFICE01": "HO", "Office": "OFFICE", "Production": "PROD",
+            "Warehouse": "WH-858", "WAREHOUSE": "WH-103"
           };
           return map[name] || name;
         };
 
-        const perStoreData = STORE_LOC_CODES.map(lc => {
+        const perStoreData = ALL_LOC_CODES.map(lc => {
           const store = STORE_LIST.find(s => s.locCode === lc);
           const storeName = store?.locName || lc;
           const shortName = getShortName(storeName);
 
           const sData = twsByStore[lc] || { booking: [], rentout: [], delete: [] };
-          const sMgTxns = mongoTxns.filter(t => t.locCode === lc && !t.isAdminLevel);
+          const sMgTxns = mongoTxns.filter(t => t.locCode === lc);
 
           let sInc = 0, sExp = 0;
           sData.booking.forEach(i => { sInc += Number(i.bookingCashAmount || 0) + Number(i.rblRazorPay || 0) + Number(i.bookingBankAmount || 0) + Number(i.bookingUPIAmount || 0); });
@@ -491,7 +519,9 @@ const Dashboard = ({ isSidebarOpen }) => {
           });
 
           return { locCode: lc, name: shortName, fullName: storeName, income: Math.abs(sInc), expense: Math.abs(sExp), expenseLimit: sExpLimit };
-        });
+        })
+          // A department gets a bar only when something was recorded against it
+          .filter(d => !DEPT_CODES.has(d.locCode) || d.income || d.expense || d.expenseLimit);
 
         setChartData(perStoreData);
       } catch (e) {
@@ -528,6 +558,11 @@ const Dashboard = ({ isSidebarOpen }) => {
     }
     return true;
   });
+
+  // Departments in the Store filter, for those who can pick any store
+  const deptLocations = canSelectStore && !isClusterManager
+    ? STORE_LIST.filter(s => DEPT_CODES.has(s.locCode))
+    : [];
 
   const selectedStoreObj = STORE_LIST.find(s => s.locCode === selectedStore);
   const selectedStoreName = selectedStoreObj ? selectedStoreObj.locName : "All Stores";
@@ -575,12 +610,21 @@ const Dashboard = ({ isSidebarOpen }) => {
                   className="w-full text-[14px] font-medium text-gray-800 bg-transparent outline-none cursor-pointer"
                   disabled={!canSelectStore && retailStores.length <= 1}
                 >
-                  {canSelectStore && <option value="all">All Stores</option>}
+                  {(canSelectStore || userLocIsDept) && <option value="all">All Stores</option>}
                   {retailStores.map(s => (
                     <option key={s.locCode} value={s.locCode}>
                       {s.locName}
                     </option>
                   ))}
+                  {deptLocations.length > 0 && (
+                    <optgroup label="Departments">
+                      {deptLocations.map(s => (
+                        <option key={s.locCode} value={s.locCode}>
+                          {s.locName}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
               </div>
             </div>
@@ -873,8 +917,19 @@ const Dashboard = ({ isSidebarOpen }) => {
                 </div>
                 <h3 className="text-[28px] font-extrabold text-[#111827] tracking-tight mt-1 mb-5">{fmt(retTotal)}</h3>
                 <div className="w-full border-t border-gray-100"></div>
-                <div className="pt-4">
-                  <p className="text-[13px] font-medium text-gray-500">Total returnable income held</p>
+                <div className="pt-4 space-y-2.5">
+                  <div className="flex justify-between items-center">
+                    <span className="text-[13px] font-medium text-gray-500">Cash :</span>
+                    <strong className="text-[#1f2937] text-[13px] font-bold">{fmt(activeRetTotals.cash)}</strong>
+                  </div>
+                  <div className="flex justify-between items-center">
+                    <span className="text-[13px] font-medium text-gray-500">Card/Bank :</span>
+                    <strong className="text-[#1f2937] text-[13px] font-bold">{fmt(activeRetTotals.bank + activeRetTotals.rbl)}</strong>
+                  </div>
+                  <div className="flex justify-between items-center">
+                    <span className="text-[13px] font-medium text-gray-500">UPI :</span>
+                    <strong className="text-[#1f2937] text-[13px] font-bold">{fmt(activeRetTotals.upi)}</strong>
+                  </div>
                 </div>
               </div>
             )}
