@@ -287,24 +287,45 @@ export default function IncomeExpenseReport() {
   // { locCode, cash, rbl, bank, upi, found }, all read the way Day Book does
   const [openingBalances, setOpeningBalances] = useState([]);
   const [openingDate, setOpeningDate] = useState("");
-  // Bank given to each store when it was created (Add / Edit Store): { [locCode]: bankName }
+  // Bank & store type given to each store when created / edited: { [locCode]: ... }
   const [storeBanks, setStoreBanks] = useState({});
+  const [storeTypes, setStoreTypes] = useState({});
+  const [dynamicStores, setDynamicStores] = useState([]);
 
   useEffect(() => {
     const API = baseUrl?.baseUrl?.replace(/\/$/, "") || "http://localhost:7000";
+    const staticCodes = new Set(STORE_LIST.map((s) => s.locCode));
     fetch(`${API}/user/getAllUsers`)
       .then((r) => (r.ok ? r.json() : {}))
       .then((data) => {
-        // Several users can share a store's locCode: take the first one that has a bank set
-        const map = {};
+        // Several users can share a store's locCode: take the first one that has bank / storeType set
+        const bankMap = {};
+        const typeMap = {};
+        const extraStoresMap = new Map();
         (data?.users || []).forEach((u) => {
           const lc = String(u?.locCode ?? "").trim();
+          if (!lc) return;
           const bank = String(u?.bankName ?? "").trim();
-          if (lc && bank && !map[lc]) map[lc] = bank;
+          if (bank && !bankMap[lc]) bankMap[lc] = bank;
+
+          const sType = String(u?.storeType ?? "").trim().toLowerCase();
+          if ((sType === "direct" || sType === "franchise") && !typeMap[lc]) {
+            typeMap[lc] = sType;
+          }
+
+          // Include newly added stores not in static STORE_LIST
+          const role = String(u?.role ?? "").trim().toLowerCase();
+          const isNonStoreRole = ["cluster_manager", "superadmin", "financial_head"].includes(role);
+          const name = String(u?.storeName || u?.username || "").trim();
+          if (!staticCodes.has(lc) && !extraStoresMap.has(lc) && name && (sType || !isNonStoreRole)) {
+            extraStoresMap.set(lc, { locName: name, locCode: lc });
+          }
         });
-        setStoreBanks(map);
+        setStoreBanks(bankMap);
+        setStoreTypes(typeMap);
+        setDynamicStores(Array.from(extraStoresMap.values()));
       })
-      .catch((err) => console.warn("Opening balance: could not load store bank names:", err));
+      .catch((err) => console.warn("Could not load store metadata:", err));
   }, []);
 
   const [loading, setLoading] = useState(false);
@@ -333,17 +354,41 @@ export default function IncomeExpenseReport() {
   }, []);
 
   const DEPT_LOC_CODES = ["759", "102", "101", "858", "103"];
+  const DEFAULT_FRANCHISE_LOC_CODES = ["706", "703"]; // G-Chavakkad (706), G-Perumbavoor (703)
+  const allStoresList = useMemo(
+    () => [...STORE_LIST, ...dynamicStores],
+    [dynamicStores]
+  );
   const ALL_LOC_CODES = isClusterManager
     ? clusterAllowedLocCodes
-    : STORE_LIST.map(s => s.locCode);
+    : allStoresList.map(s => s.locCode);
+
+  const isFranchiseLoc = (code) => {
+    const explicit = storeTypes[code];
+    if (explicit === "franchise") return true;
+    if (explicit === "direct") return false;
+    return DEFAULT_FRANCHISE_LOC_CODES.includes(code);
+  };
+
   // Choices in the Store / Department filter
   const storeOptions = isClusterManager
-    ? STORE_LIST.filter((s) => clusterAllowedLocCodes.includes(s.locCode) && !DEPT_LOC_CODES.includes(s.locCode))
-    : STORE_LIST.filter((s) => !DEPT_LOC_CODES.includes(s.locCode));
+    ? allStoresList.filter((s) => clusterAllowedLocCodes.includes(s.locCode) && !DEPT_LOC_CODES.includes(s.locCode))
+    : allStoresList.filter((s) => !DEPT_LOC_CODES.includes(s.locCode));
+  const franchiseOptions = storeOptions
+    .filter((s) => isFranchiseLoc(s.locCode))
+    .sort((a, b) => {
+      const ia = DEFAULT_FRANCHISE_LOC_CODES.indexOf(a.locCode);
+      const ib = DEFAULT_FRANCHISE_LOC_CODES.indexOf(b.locCode);
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return a.locName.localeCompare(b.locName);
+    });
   const deptOptions = (isAdmin || isSuperAdmin || isFinancialHead)
-    ? STORE_LIST.filter((s) => DEPT_LOC_CODES.includes(s.locCode))
+    ? allStoresList.filter((s) => DEPT_LOC_CODES.includes(s.locCode))
     : [];
   const storeOptionCodes = storeOptions.map((s) => s.locCode);
+  const franchiseOptionCodes = franchiseOptions.map((s) => s.locCode);
   const deptOptionCodes = deptOptions.map((s) => s.locCode);
   const allChoiceLabel = isClusterManager ? "All My Stores" : "All (Stores & Departments)";
 
@@ -353,7 +398,7 @@ export default function IncomeExpenseReport() {
   const toggleStoreCode = (code) =>
     setSelectedStores((prev) => (prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]));
 
-  // Ticks or unticks a whole group (Stores / Departments)
+  // Ticks or unticks a whole group (Stores / Franchise / Departments)
   const toggleStoreGroup = (codes) =>
     setSelectedStores((prev) =>
       codes.every((c) => prev.includes(c))
@@ -361,12 +406,13 @@ export default function IncomeExpenseReport() {
         : [...prev, ...codes.filter((c) => !prev.includes(c))]
     );
 
-  const storeName = (code) => STORE_LIST.find((s) => s.locCode === code)?.locName || code;
+  const storeName = (code) => allStoresList.find((s) => s.locCode === code)?.locName || code;
 
   // Short text for the dropdown button
   const getStoreSelectionLabel = () => {
     if (selectedStores.length === 0) return allChoiceLabel;
-    if (sameCodes(selectedStores, storeOptionCodes)) return isClusterManager ? "All My Stores" : "All Stores";
+    if (storeOptionCodes.length && sameCodes(selectedStores, storeOptionCodes)) return isClusterManager ? "All My Stores" : "All Stores";
+    if (franchiseOptionCodes.length && sameCodes(selectedStores, franchiseOptionCodes)) return "All Franchise";
     if (deptOptionCodes.length && sameCodes(selectedStores, deptOptionCodes)) return "All Departments";
     if (selectedStores.length === 1) return storeName(selectedStores[0]);
     return `${selectedStores.length} selected`;
@@ -765,7 +811,7 @@ export default function IncomeExpenseReport() {
     } finally {
       setLoading(false);
     }
-  }, [fromDate, toDate, selectedStores]);
+  }, [fromDate, toDate, selectedStores, allStoresList]);
 
   // Group: category -> subCategory -> { transactions, totals }
   const buildGrouped = (rows) => {
@@ -900,7 +946,7 @@ export default function IncomeExpenseReport() {
   const toggleExpand = (key) => setExpanded(p => ({ ...p, [key]: !p[key] }));
 
   const getBranchName = (lc) => {
-    const store = STORE_LIST.find(s => s.locCode === String(lc) || s.locName.toLowerCase() === String(lc).toLowerCase());
+    const store = allStoresList.find(s => s.locCode === String(lc) || s.locName.toLowerCase() === String(lc).toLowerCase());
     return store ? store.locName : (lc || "-");
   };
 
@@ -1644,28 +1690,58 @@ export default function IncomeExpenseReport() {
                     </label>
 
                     {/* Stores */}
-                    <label className="flex items-center gap-2 px-3 py-2 bg-gray-50 hover:bg-gray-100 cursor-pointer border-b border-gray-100">
-                      <input
-                        type="checkbox"
-                        checked={hasAllCodes(storeOptionCodes)}
-                        onChange={() => toggleStoreGroup(storeOptionCodes)}
-                        className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer"
-                      />
-                      <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">
-                        {isClusterManager ? "My Stores" : "All Stores"}
-                      </span>
-                    </label>
-                    {storeOptions.map((s) => (
-                      <label key={s.locCode} className="flex items-center gap-2 pl-6 pr-3 py-2 hover:bg-gray-50 cursor-pointer border-b border-gray-100">
-                        <input
-                          type="checkbox"
-                          checked={selectedStores.includes(s.locCode)}
-                          onChange={() => toggleStoreCode(s.locCode)}
-                          className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer"
-                        />
-                        <span className="text-xs text-gray-700">{s.locName}</span>
-                      </label>
-                    ))}
+                    {storeOptions.length > 0 && (
+                      <>
+                        <label className="flex items-center gap-2 px-3 py-2 bg-gray-50 hover:bg-gray-100 cursor-pointer border-b border-gray-100">
+                          <input
+                            type="checkbox"
+                            checked={hasAllCodes(storeOptionCodes)}
+                            onChange={() => toggleStoreGroup(storeOptionCodes)}
+                            className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer"
+                          />
+                          <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">
+                            {isClusterManager ? "My Stores" : "All Stores"}
+                          </span>
+                        </label>
+                        {storeOptions.map((s) => (
+                          <label key={s.locCode} className="flex items-center gap-2 pl-6 pr-3 py-2 hover:bg-gray-50 cursor-pointer border-b border-gray-100">
+                            <input
+                              type="checkbox"
+                              checked={selectedStores.includes(s.locCode)}
+                              onChange={() => toggleStoreCode(s.locCode)}
+                              className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer"
+                            />
+                            <span className="text-xs text-gray-700">{s.locName}</span>
+                          </label>
+                        ))}
+                      </>
+                    )}
+
+                    {/* Franchise */}
+                    {franchiseOptions.length > 0 && (
+                      <>
+                        <label className="flex items-center gap-2 px-3 py-2 bg-gray-50 hover:bg-gray-100 cursor-pointer border-b border-gray-100">
+                          <input
+                            type="checkbox"
+                            checked={hasAllCodes(franchiseOptionCodes)}
+                            onChange={() => toggleStoreGroup(franchiseOptionCodes)}
+                            className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer"
+                          />
+                          <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">All Franchise</span>
+                        </label>
+                        {franchiseOptions.map((s) => (
+                          <label key={`franchise-${s.locCode}`} className="flex items-center gap-2 pl-6 pr-3 py-2 hover:bg-gray-50 cursor-pointer border-b border-gray-100">
+                            <input
+                              type="checkbox"
+                              checked={selectedStores.includes(s.locCode)}
+                              onChange={() => toggleStoreCode(s.locCode)}
+                              className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer"
+                            />
+                            <span className="text-xs text-gray-700">{s.locName}</span>
+                          </label>
+                        ))}
+                      </>
+                    )}
 
                     {/* Departments */}
                     {deptOptions.length > 0 && (

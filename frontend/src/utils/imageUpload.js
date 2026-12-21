@@ -147,23 +147,10 @@ const canvasToBlob = (canvas, type, quality) => new Promise((resolve, reject) =>
 const formatMb = (bytes) => `${Number((bytes / (1024 * 1024)).toFixed(1))} MB`;
 
 /**
- * Safari (macOS and iOS) cannot encode WebP from a canvas and silently falls
- * back to PNG, which ignores the quality setting and stays large. Use JPEG
- * there instead so quality-based compression still works.
+ * Always encode compressed images as standard JPEG (.jpg) so downloaded
+ * attachments open reliably across all OS photo viewers, phones, and apps.
  */
-let rasterOutput = null;
-const getRasterOutput = () => {
-  if (!rasterOutput) {
-    const probe = document.createElement('canvas');
-    probe.width = 1;
-    probe.height = 1;
-    const supportsWebp = probe.toDataURL('image/webp').startsWith('data:image/webp');
-    rasterOutput = supportsWebp
-      ? { type: 'image/webp', opaque: false }
-      : { type: 'image/jpeg', opaque: true };
-  }
-  return rasterOutput;
-};
+const getRasterOutput = () => ({ type: 'image/jpeg', opaque: true });
 
 const replaceFileExtension = (name, extension) => {
   const baseName = (name || 'image').replace(/\.[^/.]+$/, '');
@@ -193,7 +180,7 @@ export const compressImageFile = async (file, dimensions = null, { maxSize } = {
   const needsCompression =
     !withinDimensions ||
     file.size > targetSize ||
-    !['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(fileType);
+    !['image/jpeg', 'image/png', 'image/gif'].includes(fileType);
 
   if (!needsCompression) {
     return {

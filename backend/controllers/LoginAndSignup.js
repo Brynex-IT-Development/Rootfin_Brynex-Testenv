@@ -13,9 +13,24 @@ const shareStoreBank = async (user) => {
     );
 };
 
+// Store type ("direct" | "franchise") also belongs to the store (locCode).
+const normalizeStoreType = (val) => {
+    const clean = String(val || '').trim().toLowerCase();
+    return clean === 'direct' || clean === 'franchise' ? clean : '';
+};
+
+const shareStoreType = async (user) => {
+    const lc = String(user.locCode || '').trim();
+    if (!lc) return;
+    await User.updateMany(
+        { locCode: lc, _id: { $ne: user._id } },
+        { $set: { storeType: user.storeType || '', updatedAt: new Date() } }
+    );
+};
+
 export const SignUp = async (req, res) => {
     try {
-        const { username, email, password, locCode, address, phone, gst, bankName, power, role, allowedLocCodes, salesInventoryAccess } = req.body;
+        const { username, email, password, locCode, address, phone, gst, bankName, storeType, power, role, allowedLocCodes, salesInventoryAccess } = req.body;
         console.log(username, email, password, locCode, address, phone, gst, power);
 
         if (!password) {
@@ -30,6 +45,7 @@ export const SignUp = async (req, res) => {
 
         const salt = await bcrypt.genSalt(10);
         const hashedPassword = await bcrypt.hash(password, salt);
+        const normalizedStoreType = normalizeStoreType(storeType);
 
         const newUser = new User({
             username,
@@ -41,14 +57,16 @@ export const SignUp = async (req, res) => {
             phone: phone || '',
             gst: gst || '',
             bankName: bankName || '',
+            storeType: normalizedStoreType,
             role: role || null,
             allowedLocCodes: role === 'cluster_manager' ? (allowedLocCodes || []) : [],
             salesInventoryAccess: salesInventoryAccess === true,
         });
 
         await newUser.save();
-        // A new login for a store: a bank picked here becomes the store's bank
+        // A new login for a store: a bank or storeType picked here applies to the store
         if (newUser.bankName) await shareStoreBank(newUser);
+        if (newUser.storeType) await shareStoreType(newUser);
 
         res.status(201).json({
             message: 'User created successfully, and mandatory training assigned.',
@@ -99,6 +117,7 @@ export const Login = async (req, res) => {
                 role: user.role || null,
                 storeName: user.storeName || user.username,
                 storeId: user.storeId,
+                storeType: user.storeType || '',
                 allowedLocCodes: user.allowedLocCodes || [],
                 salesInventoryAccess: user.salesInventoryAccess === true,
             },
@@ -118,6 +137,7 @@ export const GetAllStores = async (req, res) => {
         const stores = users.map(user => ({
             locName: user.username,
             locCode: user.locCode,
+            storeType: user.storeType || '',
         }));
         
         res.status(200).json({
@@ -153,7 +173,7 @@ export const GetAllUsers = async (req, res) => {
 export const UpdateUser = async (req, res) => {
     try {
         const { id } = req.params;
-        const { username, email, locCode, address, phone, gst, bankName, power, password, role, allowedLocCodes } = req.body;
+        const { username, email, locCode, address, phone, gst, bankName, storeType, power, password, role, allowedLocCodes } = req.body;
 
         // Validate input
         if (!username || !email) {
@@ -181,9 +201,11 @@ export const UpdateUser = async (req, res) => {
         user.address = address || '';
         user.phone = phone || '';
         user.gst = gst || '';
-        // Only touch bankName when the client sends it, so older clients don't wipe it
+        // Only touch bankName / storeType when the client sends them, so older clients don't wipe them
         const oldBankName = user.bankName || '';
         if (bankName !== undefined) user.bankName = bankName || '';
+        const oldStoreType = user.storeType || '';
+        if (storeType !== undefined) user.storeType = normalizeStoreType(storeType);
         user.power = power;
         user.role = role || null;
         user.allowedLocCodes = role === 'cluster_manager' ? (allowedLocCodes || []) : [];
@@ -195,9 +217,9 @@ export const UpdateUser = async (req, res) => {
         }
 
         await user.save();
-        // Copy the bank to the store's other logins (not when it was and stays empty,
-        // so editing a login that has no bank never wipes the store's bank)
+        // Copy the bank / storeType to the store's other logins
         if (bankName !== undefined && (user.bankName || oldBankName)) await shareStoreBank(user);
+        if (storeType !== undefined && (user.storeType || oldStoreType)) await shareStoreType(user);
 
         res.status(200).json({
             message: 'User updated successfully.',
@@ -210,6 +232,7 @@ export const UpdateUser = async (req, res) => {
                 phone: user.phone,
                 gst: user.gst,
                 bankName: user.bankName,
+                storeType: user.storeType,
                 power: user.power,
             },
         });

@@ -226,6 +226,46 @@ export const CreatePayment = async (req, res) => {
 
 
 /* ========= download route handler (keep in same file or split) ========= */
+const inferImageContentType = (buffer, fallbackType) => {
+  const cleanFallback = String(fallbackType || "").split(";")[0].trim().toLowerCase();
+  if (cleanFallback && cleanFallback !== "application/octet-stream") {
+    return cleanFallback === "image/jpg" || cleanFallback === "image/pjpeg"
+      ? "image/jpeg"
+      : cleanFallback;
+  }
+  if (Buffer.isBuffer(buffer) && buffer.length >= 4) {
+    if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return "image/jpeg";
+    if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) return "image/png";
+    if (buffer[0] === 0x47 && buffer[1] === 0x49 && buffer[2] === 0x46 && buffer[3] === 0x38) return "image/gif";
+    if (
+      buffer.length >= 12 &&
+      buffer[0] === 0x52 && buffer[1] === 0x49 && buffer[2] === 0x46 && buffer[3] === 0x46 &&
+      buffer[8] === 0x57 && buffer[9] === 0x45 && buffer[10] === 0x42 && buffer[11] === 0x50
+    ) {
+      return "image/webp";
+    }
+    if (buffer[0] === 0x25 && buffer[1] === 0x50 && buffer[2] === 0x44 && buffer[3] === 0x46) {
+      return "application/pdf";
+    }
+  }
+  return "image/jpeg";
+};
+
+const normalizeAttachmentFilename = (rawFilename, contentType) => {
+  const mimeToExt = {
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+    "image/gif": "gif",
+    "image/bmp": "bmp",
+    "application/pdf": "pdf",
+  };
+  const ext = mimeToExt[contentType] || "jpg";
+  const base = String(rawFilename || "attachment").trim().replace(/["\r\n]/g, "") || "attachment";
+  const stripped = base.replace(/\.[^/.]+$/, "");
+  return `${stripped || "attachment"}.${ext}`;
+};
+
 export const DownloadAttachment = async (req, res) => {
   try {
     const tx = await Transaction
@@ -236,12 +276,18 @@ export const DownloadAttachment = async (req, res) => {
       return res.status(404).json({ message: "Attachment not found" });
     }
 
+    const dataBuffer = Buffer.isBuffer(tx.attachment.data)
+      ? tx.attachment.data
+      : Buffer.from(tx.attachment.data);
+    const contentType = inferImageContentType(dataBuffer, tx.attachment.contentType);
+    const filename = normalizeAttachmentFilename(tx.attachment.filename, contentType);
+
     res
       .set({
-        "Content-Type":        tx.attachment.contentType,
-        "Content-Disposition": `attachment; filename="${tx.attachment.filename}"`
+        "Content-Type":        contentType,
+        "Content-Disposition": `attachment; filename="${filename}"`
       })
-      .send(tx.attachment.data);
+      .send(dataBuffer);
   } catch (err) {
     res.status(500).json({ message: "Download failed", error: err.message });
   }

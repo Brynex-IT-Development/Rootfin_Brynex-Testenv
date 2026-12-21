@@ -5,6 +5,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { useEnterToSave } from "../hooks/useEnterToSave";
 import Select, { components } from "react-select";
 import baseUrl from '../api/api.js';
+import { downloadAttachmentUrlAsJpg } from '../utils/attachmentDownload.js';
 import { CSVLink } from 'react-csv';
 import { Helmet } from "react-helmet";
 import { FiDownload } from "react-icons/fi";
@@ -56,24 +57,8 @@ const getAttachmentUrl = (t) => {
 const downloadTxAttachment = async (t) => {
   const url = getAttachmentUrl(t);
   if (!url) return;
-  try {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error("download failed");
-    const blob = await res.blob();
-    const cd = res.headers.get("Content-Disposition") || "";
-    const match = cd.match(/filename\*?=(?:UTF-8''|"?)([^";]+)/i);
-    const filename = match ? decodeURIComponent(match[1].replace(/"/g, "").trim()) : "attachment";
-    const objectUrl = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = objectUrl;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(objectUrl);
-  } catch {
-    window.open(url, "_blank", "noopener,noreferrer");
-  }
+  const fallbackName = t?.invoiceNo ? `attachment-${t.invoiceNo}.jpg` : "attachment.jpg";
+  await downloadAttachmentUrlAsJpg(url, fallbackName);
 };
 
 const AttachmentDownloadCell = ({ t }) => {

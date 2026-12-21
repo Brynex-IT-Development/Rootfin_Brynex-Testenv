@@ -360,6 +360,18 @@ const BillDetail = () => {
   const companyEmail = "brynexoffice@gmail.com"; // This should come from user/organization settings
   const companyCountry = "India";
 
+  // Hide company GST number on bill PDFs/prints for Chavakkad (706) and Perumbavoor (703)
+  const hideCompanyGSTIN = (() => {
+    const locCode = String(bill?.locCode ?? "").trim();
+    if (locCode === "703" || locCode === "706") return true;
+    const names = [bill?.branch, bill?.warehouse]
+      .map((v) => String(v ?? "").toLowerCase().trim())
+      .filter(Boolean);
+    return names.some((name) =>
+      name.includes("chavakkad") || name.includes("perumbavoor") || name.includes("perumbavur")
+    );
+  })();
+
   // Get vendor details
   const vendorName = vendor?.displayName || vendor?.companyName || bill.vendorName || "";
   const vendorState = vendor?.billingState || bill.destinationOfSupply || "";
@@ -541,7 +553,7 @@ const BillDetail = () => {
                     <p className="font-semibold">{companyName}</p>
                     <p>{companyAddress}</p>
                     <p>{companyCountry}</p>
-                    <p>GSTIN {companyGSTIN}</p>
+                    {!hideCompanyGSTIN && <p>GSTIN {companyGSTIN}</p>}
                     {companyEmail && <p>{companyEmail}</p>}
                   </div>
                 </div>

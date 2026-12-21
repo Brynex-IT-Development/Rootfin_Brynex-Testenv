@@ -7,7 +7,8 @@ export default function parseBase64(dataUrl) {
   if (!m) throw new Error("Invalid base-64 string");
 
   const contentType = m[1];              // image/png
-  const ext         = contentType.split("/")[1] || "bin";
+  const rawExt      = (contentType.split("/")[1] || "bin").split(";")[0].toLowerCase();
+  const ext         = rawExt === "jpeg" || rawExt === "pjpeg" ? "jpg" : rawExt;
   const buffer      = Buffer.from(m[2], "base64");
 
   const filename    = `attachment.${ext}`;   // you can improve this

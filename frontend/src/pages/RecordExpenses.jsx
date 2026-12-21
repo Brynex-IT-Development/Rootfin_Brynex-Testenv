@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { CSVLink } from 'react-csv';
 import baseUrl from '../api/api';
+import { downloadAttachmentUrlAsJpg } from '../utils/attachmentDownload.js';
 import { 
   Search, 
   Plus, 
@@ -790,14 +791,18 @@ const RecordExpenses = () => {
                         {/* Attachment */}
                         <td className="py-4 px-5">
                           {tx.hasAttachment || tx.attachment ? (
-                            <a
-                              href={attachmentLink}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="text-purple-600 hover:text-purple-800 font-medium text-sm hover:underline inline-flex items-center gap-1"
+                            <button
+                              type="button"
+                              onClick={() =>
+                                downloadAttachmentUrlAsJpg(
+                                  attachmentLink,
+                                  `expense-${tx.invoiceNo || tx._id || idx + 123}.jpg`
+                                )
+                              }
+                              className="text-purple-600 hover:text-purple-800 font-medium text-sm hover:underline inline-flex items-center gap-1 cursor-pointer"
                             >
-                              <span>img{String(idx + 123)}.png</span>
-                            </a>
+                              <span>img{String(idx + 123)}.jpg</span>
+                            </button>
                           ) : (
                             <span className="text-gray-400">-</span>
                           )}
