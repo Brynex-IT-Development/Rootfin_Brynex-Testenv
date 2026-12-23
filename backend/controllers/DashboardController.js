@@ -5,8 +5,10 @@ import Transaction from "../model/Transaction.js";
 import ReorderAlert from "../model/ReorderAlert.js";
 import PurchaseOrder from "../model/PurchaseOrder.js";
 import ExpenseTarget from "../model/ExpenseTarget.js";
+import { isExpenseCategory as isExpenseCategoryTransaction } from "../../shared/financialCategories.mjs";
 
 const STORE_LIST = [
+  { locName: "Dappr Squad", locCode: "555" },
   { locName: "G-Edappal", locCode: "707" },
   { locName: "G-Edappally", locCode: "702" },
   { locName: "G-Kalpetta", locCode: "717" },
@@ -60,6 +62,7 @@ const SHORT_NAME_MAP = {
   "G-Vadakara": "G-VDK",
   "G-Chavakkad": "G-CVD",
   "G-Calicut": "G-CLT",
+  "Dappr Squad": "DAPR",
   "SG-Trivandrum": "SG-TVM",
   "Z-Edappal": "Z-EDP",
   "Z-Edapally": "Z-EDY",
@@ -71,35 +74,6 @@ const SHORT_NAME_MAP = {
   Warehouse: "WH-858",
   WAREHOUSE: "WH-103",
 };
-
-const EXPENSE_CATS = new Set([
-  "petty expenses",
-  "staff reimbursement",
-  "maintenance expenses",
-  "telephone internet",
-  "utility bill",
-  "salary",
-  "rent",
-  "courier charges",
-  "asset purchase",
-  "promotion_services",
-  "spot incentive",
-  "other expenses",
-  "shoe sales return",
-  "shirt sales return",
-  "dry cleaning",
-  "altration",
-  "material",
-  "travel exp",
-  "fuel exp",
-  "waste management",
-  "water charges",
-  "printing stationary",
-  "staff welfare",
-  "staff accommodation",
-  "incentive",
-  "write off",
-]);
 
 // TWS gives one cash/razorpay/bank/UPI split for the whole RentOut payment,
 // which covers both the security deposit and the balance payable. Share each
@@ -402,8 +376,11 @@ export const getDashboardSummary = async (req, res) => {
         cat === "shirt sales return" ||
         cat === "mixed sales return";
       const isReturnInvoice = inv.startsWith("RTN-") || inv.startsWith("RET-");
+      const isExpenseCategory = isExpenseCategoryTransaction(t);
+      const isActualExpense = isExpenseCategory || isReturnInvoice;
 
       if (
+        !isActualExpense &&
         !isShoeOrShirtSale &&
         !isSalesReturn &&
         !isReturnInvoice &&
@@ -428,12 +405,7 @@ export const getDashboardSummary = async (req, res) => {
           sub === "cash to bank" ||
           tp === "money transfer");
 
-      const isExpenseCategory =
-        tp === "expense" ||
-        EXPENSE_CATS.has(cat) ||
-        EXPENSE_CATS.has(sub) ||
-        isSalesReturn ||
-        isReturnInvoice;
+      const isExpenseTransaction = isExpenseCategory || isSalesReturn || isReturnInvoice;
       const cash = Number(t.cash || 0),
         rbl = Number(t.rbl || t.rblRazorPay || 0),
         bank = Number(t.bank || 0),
@@ -443,7 +415,7 @@ export const getDashboardSummary = async (req, res) => {
         // Bank to cash
       } else if (isCashToBank) {
         // Cash to bank
-      } else if (isExpenseCategory) {
+      } else if (isExpenseTransaction) {
         eCash += cash;
         eRbl += rbl;
         eBank += bank;
@@ -547,9 +519,12 @@ export const getDashboardSummary = async (req, res) => {
           cat === "shirt sales return" ||
           cat === "mixed sales return";
         const isReturnInvoice = inv.startsWith("RTN-") || inv.startsWith("RET-");
+        const isExpenseCategory = isExpenseCategoryTransaction(t);
+        const isActualExpense = isExpenseCategory || isReturnInvoice;
 
         // Skip duplicate TWS rental invoices (already counted from TWS booking/rentout API)
         if (
+          !isActualExpense &&
           !isShoeOrShirtSale &&
           !isSalesReturn &&
           !isReturnInvoice &&
@@ -578,20 +553,13 @@ export const getDashboardSummary = async (req, res) => {
 
         if (isBankToCash || isCashToBank) return;
 
-        const isExpenseCategory =
-          tp === "expense" ||
-          EXPENSE_CATS.has(cat) ||
-          EXPENSE_CATS.has(sub) ||
-          isSalesReturn ||
-          isReturnInvoice;
-
         const cash = Math.abs(Number(t.cash || 0));
         const rbl = Math.abs(Number(t.rbl || t.rblRazorPay || 0));
         const bank = Math.abs(Number(t.bank || 0));
         const upi = Math.abs(Number(t.upi || 0));
         const amt = cash + rbl + bank + upi;
 
-        if (isExpenseCategory) sExp += amt;
+        if (isExpenseCategory || isSalesReturn || isReturnInvoice) sExp += amt;
         else if (tp === "income" || isShoeOrShirtSale) sInc += amt;
       });
 

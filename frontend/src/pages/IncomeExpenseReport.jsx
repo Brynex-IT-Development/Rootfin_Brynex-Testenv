@@ -5,6 +5,8 @@ import { CSVLink } from "react-csv";
 import Headers from "../components/Header.jsx";
 import baseUrl from "../api/api";
 import useSidebar from "../hooks/useSidebar";
+import { isExpenseCategory as isExpenseCategoryTransaction } from "../../../shared/financialCategories.mjs";
+import { openingDateFor } from "../utils/openingBalance.js";
 
 const TWS_BASE = "https://rentalapi.rootments.live/api/GetBooking";
 
@@ -40,15 +42,6 @@ const firstOfMonth = () => {
 const filterButtonClass =
   "w-full h-[38px] bg-white border! border-gray-300! rounded-lg px-3 text-xs! leading-none font-medium text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600! transition-all shadow-sm cursor-pointer text-left flex! items-center justify-between gap-2";
 
-// Day whose saved closing is the opening balance for `fromDate` ("YYYY-MM-DD"):
-// the day before, but never before 2025-01-01 (same rule as Financial Summary).
-const openingDateFor = (fromDate) => {
-  const [y, m, d] = String(fromDate).split("-").map(Number);
-  if (!y || !m || !d) return fromDate;
-  if (fromDate < "2025-01-01") return "2025-01-01";
-  return new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10);
-};
-
 const STORE_LIST = [
   { locName: "Dappr Squad", locCode: "555" },
   { locName: "G-Edappal", locCode: "707" },
@@ -77,41 +70,6 @@ const STORE_LIST = [
   { locName: "Z-Kottakkal", locCode: "122" },
   { locName: "Z-Perinthalmanna", locCode: "133" },
 ];
-
-const EXPENSE_CATEGORIES = new Set([
-  "petty expenses", "staff reimbursement", "maintenance expenses", "telephone internet",
-  "utility bill", "salary", "rent", "courier charges", "asset purchase", "promotion_services",
-  "spot incentive", "other expenses", "shoe sales return",
-  "shirt sales return", "dry cleaning", "altration", "material", "travel exp", "fuel exp",
-  "waste management", "water charges", "printing stationary", "staff welfare",
-  "staff accommodation", "incentive", "write off",
-  "office supplies", "bank fees and charges", "travel expense", "directors travelling expense",
-  "employee travel expenses", "cluster travelling expense", "telephone expense", "automobile expense",
-  "it and internet expenses", "rent expense", "janitorial expense", "postage", "bad debt",
-  "salaries and employee wages", "meals and entertainment", "depreciation expense", "consultant expense",
-  "repairs and maintenance", "repairs & maintenance", "other expenses", "lodging", "transportation expense",
-  "depreciation and amortisation", "epf contribution-employer", "esi contribution-employer",
-  "interest and fine", "fines and penalties", "rates & taxes", "interest on tds",
-  "fine's and penalty-electricity", "interest & late fee", "telephone & internet expense",
-  "office expenses [parent]", "printing and stationery", "printing & stationary", "internet expenses",
-  "internet expense", "office expenses", "office expense", "printer consumables", "fuel expenses",
-  "legal charges", "charity", "cleaning expenses", "labour charges office", "parking charge",
-  "subscription charges", "marketing & promotion", "advertising and marketing", "salary and wages",
-  "salary/salary advance", "salary advance", "employee wages", "overtime payment", "consultation charges", "accounting charges",
-  "bank charges", "finance charges", "paytm deductions", "car loan interest", "emi", "utility charges",
-  "electricity charges", "staff welfare expenses", "staff food and accomodation", "gift expenses",
-  "rent expenses - warehouse", "generator expenses", "meeting expenses", "vehicle insurance",
-  "printer service", "domain purchase", "filing fees", "selling expenses", "discount allowed",
-  "equipment rent", "mca charges", "gst late fees and interest", "rental supplies expense",
-  "training & development expenses", "interior designing", "audit fee", "lease registration charges",
-  "payment gateway charges", "house rent allowance", "utility connection / government fees",
-  "tds late fee", "trademark expense", "cost of goods sold", "labor", "materials", "subcontractor",
-  "job costing", "transportation expenses", "freight expenses", "dry cleaning expenses",
-  "uniform stitching", "alteration expense", "raw materials / dress accessories", "raw materials and consumables",
-  "raw materials", "raw material", "raw materials & consumables", "raw materials/dress accessories",
-  "freight charges", "product expenses", "labour charges - warehouse", "uniform expense", "food expense",
-  "refund"
-]);
 
 // Maps raw DB category values → human-readable display labels
 const CATEGORY_LABEL_MAP = {
@@ -652,16 +610,10 @@ export default function IncomeExpenseReport() {
             || cat === "shoe sales return" || cat === "shirt sales return" || cat === "mixed sales return";
           const isReturnInvoice = inv.startsWith("RTN-") || inv.startsWith("RET-");
 
-          const rmk = (t.remark || t.remarks || "").toUpperCase();
-          const expType = (t.expenseType || "").toLowerCase().trim();
-          const isDirectOrIndirect = expType === "direct" || expType === "indirect" ||
-            rmk.includes("[DIRECT") || rmk.includes("[INDIRECT") ||
-            tp === "direct" || tp === "indirect" || tp === "direct expense" || tp === "indirect expense";
-
           const isBankToCash = cat === "bank to cash" || sub === "bank to cash" || cat.includes("bank to cash") || sub.includes("bank to cash") || cat.includes("cash to branch") || sub.includes("cash to branch");
           const isCashToBank = !isBankToCash && (cat === "bulk amount transfer" || cat === "cash to bank" || sub === "bulk amount transfer" || sub === "cash to bank" || tp === "money transfer");
 
-          const isExpenseCategory = tp === "expense" || isDirectOrIndirect || EXPENSE_CATEGORIES.has(cat);
+          const isExpenseCategory = isExpenseCategoryTransaction(t);
           const isActualExpense = isExpenseCategory || isReturnInvoice;
 
           // Skip non-expense and non-shoe/shirt sales that have INV- or RTN- prefix

@@ -4,8 +4,11 @@ import ChristmasTheme from '../components/ChristmasTheme';
 import { CalendarIcon, RefreshCw, HandCoins, Banknote, Receipt, Link2, FileText } from 'lucide-react';
 import { BarChart, Bar, Cell, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 import baseUrl from '../api/api.js';
+import { isExpenseCategory as isExpenseCategoryTransaction } from '../../../shared/financialCategories.mjs';
+import { fetchOpeningBalances, openingDateFor } from '../utils/openingBalance.js';
 
 const STORE_LIST = [
+  { locName: "Dappr Squad", locCode: "555" },
   { locName: "G-Edappal", locCode: "707" },
   { locName: "G-Edappally", locCode: "702" },
   { locName: "G-Kalpetta", locCode: "717" },
@@ -142,7 +145,6 @@ const Dashboard = ({ isSidebarOpen }) => {
 
   const [selectedStore, setSelectedStore] = useState("all");
   const [storeTotals, setStoreTotals] = useState({});
-  const [closuresList, setClosuresList] = useState([]);
 
   const [overviewLoading, setOverviewLoading] = useState(true);
   const [financialLoading, setFinancialLoading] = useState(true);
@@ -153,15 +155,13 @@ const Dashboard = ({ isSidebarOpen }) => {
   const [retTotals, setRetTotals] = useState({ cash: 0, bank: 0, rbl: 0, upi: 0 });
   const [expTotals, setExpTotals] = useState({ cash: 0, bank: 0, rbl: 0, upi: 0 });
   const [netTotals, setNetTotals] = useState({ cash: 0, bank: 0, rbl: 0, upi: 0 });
+  const [openingBalances, setOpeningBalances] = useState([]);
+  const [storeBanks, setStoreBanks] = useState({});
 
   const [chartData, setChartData] = useState([]);
   const [pendingStores, setPendingStores] = useState([]);
   const [closedStores, setClosedStores] = useState([]);
   const [lateClosedStores, setLateClosedStores] = useState([]);
-
-  const [reorderAlerts, setReorderAlerts] = useState(0);
-  const [purchaseOrders, setPurchaseOrders] = useState(0);
-  const [lateClosures, setLateClosures] = useState(0);
 
   const abortControllerRef = useRef(null);
 
@@ -219,15 +219,6 @@ const Dashboard = ({ isSidebarOpen }) => {
     // admins also record income and expenses
     const ALL_LOC_CODES = STORE_LIST.map(s => s.locCode);
 
-    const EXPENSE_CATS = new Set([
-      "petty expenses", "staff reimbursement", "maintenance expenses", "telephone internet",
-      "utility bill", "salary", "rent", "courier charges", "asset purchase", "promotion_services",
-      "spot incentive", "other expenses", "shoe sales return", "shirt sales return",
-      "dry cleaning", "altration", "material", "travel exp", "fuel exp",
-      "waste management", "water charges", "printing stationary", "staff welfare",
-      "staff accommodation", "incentive", "write off",
-    ]);
-
     const safeFetch = async (url) => {
       try {
         const res = await fetch(url, { signal });
@@ -239,14 +230,20 @@ const Dashboard = ({ isSidebarOpen }) => {
     // ── ⚡ STREAM 1: Fast Overview (Daybook Status, Reorders, POs, Closures) ~80ms ────────
     (async () => {
       try {
-        const [clsRes, reorderRes, poRes, closuresRes] = await Promise.all([
+        const [clsRes, usersRes] = await Promise.all([
           safeFetch(`${API_URL}/user/AdminColseView?date=${dateTo}&role=admin`),
-          safeFetch(`${API_URL}/api/reorder-alerts`),
-          safeFetch(`${API_URL}/api/purchase/orders`),
-          safeFetch(`${API_URL}/user/pendingClosures`),
+          safeFetch(`${API_URL}/user/getAllUsers`),
         ]);
 
         if (signal.aborted) return;
+
+        const banksByStore = {};
+        (usersRes?.users || []).forEach((user) => {
+          const locCode = String(user?.locCode ?? "").trim();
+          const bankName = String(user?.bankName ?? "").trim();
+          if (locCode && bankName && !banksByStore[locCode]) banksByStore[locCode] = bankName;
+        });
+        setStoreBanks(banksByStore);
 
         let closedArr = [];
         let lateArr = [];
@@ -263,16 +260,6 @@ const Dashboard = ({ isSidebarOpen }) => {
         setClosedStores(STORE_LOC_CODES.filter(lc => closedArr.includes(lc)).map(lc => STORE_LIST.find(s => s.locCode === lc)).filter(Boolean));
         setLateClosedStores(STORE_LOC_CODES.filter(lc => lateArr.includes(lc)).map(lc => STORE_LIST.find(s => s.locCode === lc)).filter(Boolean));
         setPendingStores(STORE_LOC_CODES.filter(lc => !closedArr.includes(lc) && !lateArr.includes(lc)).map(lc => STORE_LIST.find(s => s.locCode === lc)).filter(Boolean));
-
-        const reorderList = Array.isArray(reorderRes) ? reorderRes : (reorderRes?.data || []);
-        setReorderAlerts(reorderList.filter(a => (a.status || "").toLowerCase() === "active").length);
-
-        const poList = Array.isArray(poRes) ? poRes : (poRes?.data || []);
-        setPurchaseOrders(poList.filter(o => o.status !== "Closed" && o.status !== "Cancelled" && o.status !== "Received").length);
-
-        const closuresListRaw = closuresRes?.data || closuresRes || [];
-        setClosuresList(Array.isArray(closuresListRaw) ? closuresListRaw : []);
-        setLateClosures(Array.isArray(closuresListRaw) ? closuresListRaw.length : 0);
       } catch (e) {
         // Silently handle
       } finally {
@@ -283,10 +270,21 @@ const Dashboard = ({ isSidebarOpen }) => {
     // ── ⚡ STREAM 2: Financial Live Summary (Backend aggregated endpoint or parallel fallback) ────
     (async () => {
       try {
+        const openingBalancesPromise = fetchOpeningBalances({
+          apiUrl: API_URL,
+          twsBaseUrl: TWS_BASE,
+          locCodes: ALL_LOC_CODES,
+          departmentCodes: DEPT_CODES,
+          fromDate: dateFrom,
+          signal,
+        });
+
         // 1. Try single fast backend summary endpoint
         const summaryRes = await safeFetch(`${API_URL}/api/dashboard/summary?dateFrom=${dateFrom}&dateTo=${dateTo}`);
         if (summaryRes && summaryRes.incTotals && summaryRes.chartData) {
+          const openingBalanceRows = await openingBalancesPromise;
           if (signal.aborted) return;
+          setOpeningBalances(openingBalanceRows);
           setIncTotals(summaryRes.incTotals || { cash: 0, bank: 0, rbl: 0, upi: 0 });
           setRetTotals(summaryRes.retTotals || { cash: 0, bank: 0, rbl: 0, upi: 0 });
           setExpTotals(summaryRes.expTotals || { cash: 0, bank: 0, rbl: 0, upi: 0 });
@@ -308,7 +306,9 @@ const Dashboard = ({ isSidebarOpen }) => {
           ])
         ]);
 
+        const openingBalanceRows = await openingBalancesPromise;
         if (signal.aborted) return;
+        setOpeningBalances(openingBalanceRows);
 
         const expenseTargets = targetsRes?.targets || [];
         const twsByStore = {};
@@ -401,17 +401,19 @@ const Dashboard = ({ isSidebarOpen }) => {
             || cat === "shoe sales return" || cat === "shirt sales return" || cat === "mixed sales return";
           const isReturnInvoice = inv.startsWith("RTN-") || inv.startsWith("RET-");
 
-          if (!isShoeOrShirtSale && !isSalesReturn && !isReturnInvoice && (inv.startsWith("INV-") || inv.startsWith("RTN-") || inv.startsWith("RET-"))) return;
+          const isExpenseCategory = isExpenseCategoryTransaction(t);
+          const isActualExpense = isExpenseCategory || isReturnInvoice;
+          if (!isActualExpense && !isShoeOrShirtSale && !isSalesReturn && !isReturnInvoice && (inv.startsWith("INV-") || inv.startsWith("RTN-") || inv.startsWith("RET-"))) return;
 
           const isBankToCash = cat === "bank to cash" || sub === "bank to cash" || cat.includes("bank to cash") || sub.includes("bank to cash") || cat.includes("cash to branch") || sub.includes("cash to branch");
           const isCashToBank = !isBankToCash && (cat === "bulk amount transfer" || cat === "cash to bank" || sub === "bulk amount transfer" || sub === "cash to bank" || tp === "money transfer");
 
-          const isExpenseCategory = tp === "expense" || EXPENSE_CATS.has(cat) || EXPENSE_CATS.has(sub) || isSalesReturn || isReturnInvoice;
+          const isExpenseTransaction = isExpenseCategory || isSalesReturn || isReturnInvoice;
           const cash = Number(t.cash || 0), rbl = Number(t.rbl || t.rblRazorPay || 0), bank = Number(t.bank || 0), upi = Number(t.upi || 0);
 
           if (isBankToCash) {}
           else if (isCashToBank) {}
-          else if (isExpenseCategory) {
+          else if (isExpenseTransaction) {
             eCash += cash; eRbl += rbl; eBank += bank; eUpi += upi;
             if (storeTotalsFallback[t.locCode]) {
               storeTotalsFallback[t.locCode].expTotals.cash += Math.abs(cash);
@@ -453,6 +455,7 @@ const Dashboard = ({ isSidebarOpen }) => {
             "G-Manjeri": "G-MNJ", "G-Mg Road": "G-MGR", "G-Palakkad": "G-PKD",
             "G-Perinthalmanna": "G-PMN", "G-Perumbavoor": "G-PBV", "G-Thrissur": "G-TCR",
             "G-Vadakara": "G-VDK", "G-Chavakkad": "G-CVD", "G-Calicut": "G-CLT",
+            "Dappr Squad": "DAPR",
             "SG-Trivandrum": "SG-TVM", "Z-Edappal": "Z-EDP", "Z-Edapally": "Z-EDY",
             "Z-Kottakkal": "Z-KTL", "Z-Perinthalmanna": "Z-PMN",
             "HEAD OFFICE01": "HO", "Office": "OFFICE", "Production": "PROD",
@@ -492,9 +495,11 @@ const Dashboard = ({ isSidebarOpen }) => {
             const isSalesReturn = sub === "shoe sales return" || sub === "shirt sales return" || sub === "mixed sales return"
               || cat === "shoe sales return" || cat === "shirt sales return" || cat === "mixed sales return";
             const isReturnInvoice = inv.startsWith("RTN-") || inv.startsWith("RET-");
+            const isExpenseCategory = isExpenseCategoryTransaction(t);
+            const isActualExpense = isExpenseCategory || isReturnInvoice;
 
             // Skip duplicate TWS rental invoices (already counted from TWS booking/rentout API)
-            if (!isShoeOrShirtSale && !isSalesReturn && !isReturnInvoice && (inv.startsWith("INV-") || inv.startsWith("RTN-") || inv.startsWith("RET-"))) return;
+            if (!isActualExpense && !isShoeOrShirtSale && !isSalesReturn && !isReturnInvoice && (inv.startsWith("INV-") || inv.startsWith("RTN-") || inv.startsWith("RET-"))) return;
 
             // Skip internal transfers
             const isBankToCash = cat === "bank to cash" || sub === "bank to cash" || cat.includes("bank to cash") || sub.includes("bank to cash") || cat.includes("cash to branch") || sub.includes("cash to branch");
@@ -502,7 +507,7 @@ const Dashboard = ({ isSidebarOpen }) => {
 
             if (isBankToCash || isCashToBank) return;
 
-            const isExpenseCategory = tp === "expense" || EXPENSE_CATS.has(cat) || EXPENSE_CATS.has(sub) || isSalesReturn || isReturnInvoice;
+            const isExpenseTransaction = isExpenseCategory || isSalesReturn || isReturnInvoice;
 
             const cash = Math.abs(Number(t.cash || 0));
             const rbl = Math.abs(Number(t.rbl || t.rblRazorPay || 0));
@@ -510,7 +515,7 @@ const Dashboard = ({ isSidebarOpen }) => {
             const upi = Math.abs(Number(t.upi || 0));
             const amt = cash + rbl + bank + upi;
 
-            if (isExpenseCategory) sExp += amt;
+            if (isExpenseTransaction) sExp += amt;
             else if (tp === "income" || isShoeOrShirtSale) sInc += amt;
           });
 
@@ -540,15 +545,50 @@ const Dashboard = ({ isSidebarOpen }) => {
   const activeRetTotals = isStoreFiltered ? storeTotals[selectedStore].retTotals : retTotals;
   const activeExpTotals = isStoreFiltered ? storeTotals[selectedStore].expTotals : expTotals;
   const activeNetTotals = isStoreFiltered ? storeTotals[selectedStore].netTotals : netTotals;
+  const activeOpeningTotals = isStoreFiltered
+    ? openingBalances.find((balance) => String(balance.locCode) === String(selectedStore)) || { cash: 0, rbl: 0, bank: 0, upi: 0 }
+    : openingBalances.reduce(
+      (totals, balance) => ({
+        cash: totals.cash + balance.cash,
+        rbl: totals.rbl + balance.rbl,
+        bank: totals.bank + balance.bank,
+        upi: totals.upi + balance.upi,
+      }),
+      { cash: 0, rbl: 0, bank: 0, upi: 0 }
+    );
 
-  const incTotal = sum(activeIncTotals);
+  const openingBalanceTotal = sum(activeOpeningTotals);
+  const incTotal = sum(activeIncTotals) + openingBalanceTotal;
   const retTotal = sum(activeRetTotals);
   const expTotal = sum(activeExpTotals);
-  const netTotal = sum(activeNetTotals);
+  const netTotal = incTotal - Math.abs(expTotal);
+  const netTotalsWithOpening = {
+    cash: activeNetTotals.cash + activeOpeningTotals.cash,
+    rbl: activeNetTotals.rbl + activeOpeningTotals.rbl,
+    bank: activeNetTotals.bank + activeOpeningTotals.bank,
+    upi: activeNetTotals.upi + activeOpeningTotals.upi,
+  };
 
-  const activeLateClosures = selectedStore !== "all"
-    ? closuresList.filter(c => c.locCode === selectedStore).length
-    : lateClosures;
+  const openingBalancesForBanks = isStoreFiltered
+    ? openingBalances.filter((balance) => String(balance.locCode) === String(selectedStore))
+    : openingBalances;
+  const bankOverview = Object.values(
+    openingBalancesForBanks.reduce((groups, balance) => {
+      const name = (storeBanks[balance.locCode] || "").trim().replace(/\s+/g, " ");
+      const key = name.toLowerCase();
+      if (!groups[key]) groups[key] = { key, name: name || "No bank set", stores: 0, amount: 0 };
+      groups[key].stores += 1;
+      groups[key].amount += balance.bank + balance.upi;
+      return groups;
+    }, {})
+  ).sort((a, b) => (a.key === "") - (b.key === "") || b.amount - a.amount);
+  const bankOverviewTotal = bankOverview.reduce((total, bank) => total + bank.amount, 0);
+  const openingDay = openingDateFor(dateFrom);
+  const openingDayLabel = new Date(`${openingDay}T00:00:00`).toLocaleDateString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
 
   const retailStores = STORE_LIST.filter(s => !DEPT_CODES.has(s.locCode)).filter(s => {
     if (isClusterManager && clusterAllowedLocCodes.length > 0) {
@@ -828,47 +868,37 @@ const Dashboard = ({ isSidebarOpen }) => {
 
               {/* Quick Overview */}
               <div className="bg-white p-4 sm:p-6 rounded-2xl border border-gray-100 shadow-sm flex flex-col h-[360px]">
-                <h3 className="text-[16px] font-bold text-gray-900 tracking-tight mb-5">Quick Overview</h3>
-                <div className="flex-1">
-                  {overviewLoading ? (
+                <div className="mb-4">
+                  <h3 className="text-[16px] font-bold text-gray-900 tracking-tight">Bank-wise Opening Balance</h3>
+                  <p className="mt-1 text-[12px] text-gray-500">Bank + UPI as of {openingDayLabel}</p>
+                </div>
+                <div className="flex-1 overflow-y-auto pr-2 custom-vertical-scrollbar">
+                  {overviewLoading || financialLoading ? (
                     <QuickOverviewSkeleton />
                   ) : (
-                    <div className="flex flex-col justify-between h-full space-y-1">
-                      {/* Reorder Alert */}
-                      <div className="flex justify-between items-center pb-5 border-b border-gray-100">
-                        <div>
-                          <h4 className={`text-[28px] leading-none font-bold tracking-tight mb-1 ${reorderAlerts > 0 ? 'text-[#ef4444]' : 'text-gray-900'}`}>{String(reorderAlerts).padStart(2, '0')}</h4>
-                          <p className="text-[13px] font-medium text-gray-500">Reorder Alert</p>
-                        </div>
-                        <span className={`text-[11px] font-bold px-3 py-1.5 rounded-md ${reorderAlerts > 0 ? 'bg-[#fee2e2] text-[#ef4444]' : 'bg-[#dcfce7] text-[#16a34a]'}`}>
-                          {reorderAlerts > 0 ? 'Action Needed' : 'All Good'}
-                        </span>
+                    bankOverview.length ? (
+                      <div className="space-y-2.5">
+                        {bankOverview.map((bank) => (
+                          <div key={bank.key || "no-bank"} className="flex items-center justify-between gap-3 rounded-xl bg-gray-50 px-3 py-2.5">
+                            <div className="min-w-0">
+                              <p className="truncate text-[13px] font-semibold text-gray-800">{bank.name}</p>
+                              <p className="text-[11px] text-gray-500">{bank.stores} {bank.stores === 1 ? "store" : "stores"}</p>
+                            </div>
+                            <strong className="shrink-0 text-[13px] font-bold text-gray-900">{fmt(bank.amount)}</strong>
+                          </div>
+                        ))}
                       </div>
-
-                      {/* Purchase Order */}
-                      <div className="flex justify-between items-center pb-5 border-b border-gray-100">
-                        <div>
-                          <h4 className="text-[28px] leading-none font-bold tracking-tight mb-1 text-gray-900">{String(purchaseOrders).padStart(2, '0')}</h4>
-                          <p className="text-[13px] font-medium text-gray-500">Purchase Order</p>
-                        </div>
-                        <span className={`text-[11px] font-bold px-3 py-1.5 rounded-md ${purchaseOrders > 0 ? 'bg-[#dcfce7] text-[#16a34a]' : 'bg-gray-100 text-gray-600'}`}>
-                          {purchaseOrders > 0 ? 'Active' : 'None'}
-                        </span>
-                      </div>
-
-                      {/* Late Closure */}
-                      <div className="flex justify-between items-center pb-2">
-                        <div>
-                          <h4 className={`text-[28px] leading-none font-bold tracking-tight mb-1 ${activeLateClosures > 0 ? 'text-[#ef4444]' : 'text-gray-900'}`}>{activeLateClosures}</h4>
-                          <p className="text-[13px] font-medium text-gray-500">Late Closure</p>
-                        </div>
-                        <span className={`text-[11px] font-bold px-3 py-1.5 rounded-md ${activeLateClosures > 0 ? 'bg-[#fee2e2] text-[#ef4444]' : 'bg-[#dcfce7] text-[#16a34a]'}`}>
-                          {activeLateClosures > 0 ? 'Action Needed' : 'All Good'}
-                        </span>
-                      </div>
-                    </div>
+                    ) : (
+                      <p className="mt-10 text-center text-sm text-gray-400">No bank balances found.</p>
+                    )
                   )}
                 </div>
+                {!overviewLoading && !financialLoading && bankOverview.length > 0 && (
+                  <div className="mt-3 flex justify-between border-t border-gray-100 pt-3 text-[12px] font-semibold text-gray-700">
+                    <span>Total Bank + UPI</span>
+                    <span>{fmt(bankOverviewTotal)}</span>
+                  </div>
+                )}
               </div>
 
             </div>
@@ -902,6 +932,10 @@ const Dashboard = ({ isSidebarOpen }) => {
                   <div className="flex justify-between items-center">
                     <span className="text-[13px] font-medium text-gray-500">UPI :</span>
                     <strong className="text-[#1f2937] text-[13px] font-bold">{fmt(activeIncTotals.upi)}</strong>
+                  </div>
+                  <div className="flex justify-between items-center">
+                    <span className="text-[13px] font-medium text-gray-500">Opening Balance :</span>
+                    <strong className="text-[#1f2937] text-[13px] font-bold">{fmt(openingBalanceTotal)}</strong>
                   </div>
                 </div>
               </div>
@@ -983,15 +1017,15 @@ const Dashboard = ({ isSidebarOpen }) => {
                 <div className="pt-4 space-y-2.5">
                   <div className="flex justify-between items-center">
                     <span className="text-[13px] font-medium text-gray-500">Cash :</span>
-                    <strong className="text-[#1f2937] text-[13px] font-bold">{fmt(activeNetTotals.cash)}</strong>
+                    <strong className="text-[#1f2937] text-[13px] font-bold">{fmt(netTotalsWithOpening.cash)}</strong>
                   </div>
                   <div className="flex justify-between items-center">
                     <span className="text-[13px] font-medium text-gray-500">Card/Bank :</span>
-                    <strong className="text-[#1f2937] text-[13px] font-bold">{fmt(activeNetTotals.bank + activeNetTotals.rbl)}</strong>
+                    <strong className="text-[#1f2937] text-[13px] font-bold">{fmt(netTotalsWithOpening.bank + netTotalsWithOpening.rbl)}</strong>
                   </div>
                   <div className="flex justify-between items-center">
                     <span className="text-[13px] font-medium text-gray-500">UPI :</span>
-                    <strong className="text-[#1f2937] text-[13px] font-bold">{fmt(activeNetTotals.upi)}</strong>
+                    <strong className="text-[#1f2937] text-[13px] font-bold">{fmt(netTotalsWithOpening.upi)}</strong>
                   </div>
                 </div>
               </div>

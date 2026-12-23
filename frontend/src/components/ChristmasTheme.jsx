@@ -1,18 +1,29 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { X } from "lucide-react";
 
 // ── Christmas theme for the dashboard ────────────────────────────────────────
-// Shows during the Christmas window and switches to New Year on January 1.
-// The top-right close button hides the decoration for the local day.
+// Shows during the Christmas window and switches to a New Year theme on January 1.
+// Each user can hide it for the day with the "Hide" button on the banner.
+
+const pad = (n) => String(n).padStart(2, "0");
+const todayKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const hiddenKey = (d) => `rootfin-xmas-hidden-${todayKey(d)}`;
 
 const isChristmasThemeDay = (d) =>
   d.getMonth() === 11 &&
   ((d.getFullYear() === 2026 && d.getDate() >= 23) || d.getDate() === 25 || d.getDate() === 26);
-const isNewYearThemeDay = (d) => d.getMonth() === 0 && d.getDate() === 1;
+const isNewYearsDay = (d) => d.getMonth() === 0 && d.getDate() === 1;
 const isNewYearPreview = () =>
   typeof window !== "undefined" &&
   new URLSearchParams(window.location.search).get("holidayPreview") === "newyear";
+
+const isHiddenToday = (d) => {
+  try {
+    return localStorage.getItem(hiddenKey(d)) === "1";
+  } catch {
+    return false;
+  }
+};
 
 // ── Falling snow (one canvas over the page; never blocks clicks) ────────────
 const makeSprite = (crystal) => {
@@ -21,7 +32,8 @@ const makeSprite = (crystal) => {
   sprite.width = sprite.height = size;
   const c = sprite.getContext("2d");
   c.translate(size / 2, size / 2);
-  // White flakes with a pale-blue edge and a soft shadow show over the dashboard.
+  // White flakes with a pale-blue edge and a soft shadow, so they show on the
+  // dark banner and on the light dashboard alike
   c.shadowColor = "rgba(51, 65, 85, 0.5)";
   c.shadowBlur = 4;
   if (crystal) {
@@ -148,52 +160,72 @@ const Snowfall = () => {
   );
 };
 
-const SnowWave = () => (
-  <svg
-    aria-hidden="true"
-    viewBox="0 0 1440 90"
-    preserveAspectRatio="none"
-    className="no-print print:hidden pointer-events-none fixed inset-x-0 bottom-0 z-[42] h-[72px] w-full"
-  >
-    <path
-      d="M0 48C130 30 180 58 300 48S475 24 610 44s205 24 325 5 205-26 310-7 145 15 195 2v46H0Z"
-      fill="#bfdbfe"
-      opacity=".58"
-    />
-    <path
-      d="M0 62c125-24 220 9 345-3s202-32 335-10 207 18 332-1 214-19 428 7v35H0Z"
-      fill="#f8fafc"
-      opacity=".88"
-    />
-    <path
-      d="M0 63c125-24 220 9 345-3s202-32 335-10 207 18 332-1 214-19 428 7"
-      fill="none"
-      stroke="#fff"
-      strokeWidth="5"
-      opacity=".9"
-    />
+// ── Banner at the top of the dashboard ───────────────────────────────────────
+const BULB_COLORS = ["#ef4444", "#22c55e", "#facc15", "#60a5fa"];
+
+const StringLights = () => (
+  <svg className="absolute inset-x-0 top-0 w-full h-[30px]" viewBox="0 0 1000 30" preserveAspectRatio="none" aria-hidden="true">
+    <path d="M0 6 Q 50 22 100 6 T 200 6 T 300 6 T 400 6 T 500 6 T 600 6 T 700 6 T 800 6 T 900 6 T 1000 6" stroke="#334155" strokeWidth="1.5" fill="none" />
+    {Array.from({ length: 20 }, (_, i) => {
+      const x = 25 + i * 50;
+      const y = i % 2 === 0 ? 15 : 9;
+      const color = BULB_COLORS[i % BULB_COLORS.length];
+      return (
+        <ellipse
+          key={i}
+          cx={x}
+          cy={y + 5}
+          rx="4"
+          ry="6"
+          fill={color}
+          style={{
+            filter: `drop-shadow(0 0 4px ${color})`,
+            animation: `xmas-twinkle 1.6s ease-in-out ${(i % 4) * 0.4}s infinite`,
+          }}
+        />
+      );
+    })}
   </svg>
 );
 
-const SantaImage = () => (
-  <div
-    role="img"
-    aria-label="Santa riding in a sleigh pulled by reindeer"
-    className="no-print print:hidden pointer-events-none fixed bottom-[32px] left-0 z-[45] w-[220px] max-w-[85vw] sm:w-[300px]"
-    style={{ animation: "sleigh-cross 22s linear infinite" }}
-  >
-    <img
-      src="/santa-sleigh.png"
-      alt=""
-      className="h-auto w-full"
-      style={{ animation: "sleigh-bob 1.6s ease-in-out infinite" }}
-    />
-  </div>
+const Tree = () => (
+  <svg width="92" height="112" viewBox="0 0 92 112" aria-hidden="true" className="shrink-0">
+    <polygon points="46,6 50,16 61,16 52,22 56,33 46,26 36,33 40,22 31,16 42,16" fill="#facc15" style={{ filter: "drop-shadow(0 0 6px #facc15)" }} />
+    <polygon points="46,24 70,56 22,56" fill="#16a34a" />
+    <polygon points="46,40 78,78 14,78" fill="#15803d" />
+    <polygon points="46,58 86,98 6,98" fill="#166534" />
+    <rect x="39" y="98" width="14" height="12" fill="#78350f" />
+    {[[38, 50, "#ef4444"], [55, 52, "#facc15"], [30, 72, "#60a5fa"], [50, 68, "#ef4444"], [64, 74, "#facc15"], [22, 92, "#ef4444"], [42, 88, "#60a5fa"], [62, 92, "#22c55e"], [74, 94, "#ef4444"]].map(([cx, cy, fill], i) => (
+      <circle key={i} cx={cx} cy={cy} r="3.4" fill={fill} style={{ animation: `xmas-twinkle 2s ease-in-out ${i * 0.25}s infinite` }} />
+    ))}
+  </svg>
 );
+
+const NewYearMark = () => {
+  const date = new Date();
+  const year = date.getMonth() === 11 ? date.getFullYear() + 1 : date.getFullYear();
+  return (
+    <div className="relative flex h-[112px] w-[120px] shrink-0 flex-col items-center justify-center">
+      <svg className="absolute inset-0 h-full w-full" viewBox="0 0 120 112" aria-hidden="true">
+        <g fill="none" stroke="#facc15" strokeLinecap="round" strokeWidth="2">
+          <path d="M30 10v12m0 16v12M10 30h12m16 0h12M16 16l9 9m10 10 9 9m0-28-9 9m-10 10-9 9" />
+          <path d="M88 22v10m0 14v10M70 40h10m16 0h10M75 27l7 7m12 12 7 7m0-26-7 7M82 46l-7 7" />
+        </g>
+        <circle cx="30" cy="30" r="3" fill="#fff" />
+        <circle cx="88" cy="40" r="3" fill="#fff" />
+      </svg>
+      <span className="relative mt-8 text-[25px] font-black tracking-wider text-amber-200">{year}</span>
+    </div>
+  );
+};
 
 const ChristmasTheme = () => {
   const [now, setNow] = useState(() => new Date());
-  const [dismissed, setDismissed] = useState(false);
+  const [hiddenDate, setHiddenDate] = useState(() => {
+    const initialDate = new Date();
+    return isHiddenToday(initialDate) ? todayKey(initialDate) : null;
+  });
+  const [previewDismissed, setPreviewDismissed] = useState(false);
   const [reduceMotion] = useState(
     () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
   );
@@ -208,27 +240,68 @@ const ChristmasTheme = () => {
     };
   }, []);
 
+  const dateKey = todayKey(now);
+  const hidden = hiddenDate === dateKey;
   const previewNewYear = isNewYearPreview();
-  const isNewYear = isNewYearThemeDay(now) || previewNewYear;
-  if (dismissed || (!isChristmasThemeDay(now) && !isNewYear)) return null;
+  const isNewYear = isNewYearsDay(now) || previewNewYear;
+  if ((hidden && !previewNewYear) || (previewNewYear && previewDismissed) || (!isChristmasThemeDay(now) && !isNewYear)) return null;
+
+  const isBoxingDay = now.getMonth() === 11 && now.getDate() === 26;
+  const newYearNumber = now.getMonth() === 11 ? now.getFullYear() + 1 : now.getFullYear();
+
+  const hide = () => {
+    if (previewNewYear) {
+      setPreviewDismissed(true);
+      return;
+    }
+    setHiddenDate(dateKey);
+    try {
+      localStorage.setItem(hiddenKey(now), "1");
+    } catch {
+      /* storage blocked: hide for this visit only */
+    }
+  };
 
   return (
     <>
-      <style>{`@keyframes sleigh-cross { from { transform: translateX(-100%); } to { transform: translateX(100vw); } }
-@keyframes sleigh-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-9px); } }
-@media (prefers-reduced-motion: reduce) { [style*="sleigh-cross"], [style*="sleigh-bob"] { animation: none !important; } }`}</style>
-      <button
-        type="button"
-        onClick={() => setDismissed(true)}
-        aria-label="Hide holiday decoration for today"
-        title="Hide for today"
-        className="no-print print:hidden fixed right-3 top-3 z-[60] grid h-8 w-8 place-items-center rounded-full border border-gray-300 bg-white/90 text-gray-700 shadow-sm transition-colors hover:bg-white"
-      >
-        <X size={16} aria-hidden="true" />
-      </button>
-      {!isNewYear && !reduceMotion && <Snowfall />}
-      <SnowWave />
-      <SantaImage />
+      <style>{`@keyframes xmas-twinkle { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { [style*="xmas-twinkle"] { animation: none !important; } }`}</style>
+
+      {!reduceMotion && !isNewYear && <Snowfall />}
+
+      <div className={`no-print print:hidden relative mb-6 overflow-hidden rounded-2xl bg-gradient-to-r ${isNewYear ? "from-[#0f172a] via-[#134e4a] to-[#78350f]" : "from-[#0f172a] via-[#312e81] to-[#581c87]"} px-6 pt-9 pb-5 text-white shadow-sm`}>
+        {!isNewYear && <StringLights />}
+        <div className="relative flex items-center justify-between gap-6">
+          <div>
+            <p className="text-[12px] font-semibold uppercase tracking-[0.2em] text-[#facc15]">
+              {isNewYear ? "A Fresh Start" : "Season's Greetings"}
+            </p>
+            <h2 className="mt-1 text-[24px] font-bold leading-tight">
+              {isNewYear
+                ? `Happy New Year ${newYearNumber}! ✨`
+                : isBoxingDay
+                  ? "Christmas cheer continues! ❄️"
+                  : "Merry Christmas! 🎄"}
+            </h2>
+            <p className="mt-1.5 text-[14px] text-white/80">
+              {isNewYear
+                ? "Wishing you and the whole team a bright and successful year ahead."
+                : "Wishing you and the whole team joy, peace and a wonderful year ahead."}
+            </p>
+          </div>
+          <div className="hidden sm:block">
+            {isNewYear ? <NewYearMark /> : <Tree />}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={hide}
+          title="Hide the holiday theme for today"
+          className="absolute! top-3 right-3 inline-flex! items-center gap-1 rounded-full border! border-white/25! bg-white/10 px-3 py-1 text-[12px]! font-medium text-white/85 hover:bg-white/20 transition-colors"
+        >
+          Hide ✕
+        </button>
+      </div>
     </>
   );
 };
