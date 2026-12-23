@@ -1,5 +1,6 @@
 import { CSVLink } from "react-csv";
 import Headers from '../components/Header.jsx';
+import ChristmasTheme from '../components/ChristmasTheme.jsx';
 import { customAlert } from '../utils/customAlert.jsx';
 import { formatRentalTime } from '../utils/rentalTime.js';
 import React, { useEffect, useMemo, useState, useRef, useCallback } from "react";
@@ -270,6 +271,9 @@ const DayBookInc = () => {
 
     const currentusers = JSON.parse(localStorage.getItem("rootfinuser"));
     const showAction = (currentusers?.power || "").toLowerCase() === "admin";
+    const isStoreAdmin = ["store_admin", "store_manager", "store admin"].includes(
+        (currentusers?.role || "").toLowerCase().trim()
+    );
 
     const [currentDate, setCurrentDate] = useState(new Date().toISOString().split("T")[0]);
     const isToday = currentDate === new Date().toISOString().split("T")[0];
@@ -1463,6 +1467,7 @@ const DayBookInc = () => {
 
     return (
         <>
+            {isStoreAdmin && <ChristmasTheme />}
             <div>
                 <style>{`
                     @media print {

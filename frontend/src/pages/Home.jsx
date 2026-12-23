@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import Header from '../components/Header';
+import ChristmasTheme from '../components/ChristmasTheme';
 import { CalendarIcon, RefreshCw, HandCoins, Banknote, Receipt, Link2, FileText } from 'lucide-react';
 import { BarChart, Bar, Cell, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 import baseUrl from '../api/api.js';
@@ -591,6 +592,8 @@ const Dashboard = ({ isSidebarOpen }) => {
     <>
       <Header />
       <div className={`transition-all duration-300 p-3 sm:p-6 bg-[#fbfcfd] min-h-screen pb-20 ${isSidebarOpen ? 'lg:ml-64 ml-0' : 'ml-0'}`}>
+
+        <ChristmasTheme />
 
         {/* Header Bar (Always rendered instantly 0ms) */}
         <div className="flex flex-col xl:flex-row justify-between items-start xl:items-end mb-6 gap-4">
