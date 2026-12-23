@@ -8,7 +8,6 @@ import {
     Box,
     Boxes,
     Building2,
-    CalendarCheck,
     CalendarClock,
     ChartColumn,
     ChevronRight,
@@ -29,7 +28,6 @@ import {
     LogOut,
     NotebookTabs,
     PackageCheck,
-    PackageOpen,
     Receipt,
     ReceiptText,
     Repeat,
@@ -153,9 +151,7 @@ const MANAGE_USERS_LINKS = [
 
 // Sales Report and Inventory Report need Sales & Inventory access;
 // Expense Cap Report is for the roles that set expense limits (and cluster managers)
-const reportLinks = (withSalesInventory, withExpenseCap) => [
-    { to: "/BookingReport", label: "Booking Report", Icon: CalendarCheck },
-    { to: "/RentOutReport", label: "Rent Out Report", Icon: PackageOpen },
+const reportLinks = (withSalesInventory, withExpenseCap, withCloseReport) => [
     { to: "/securityReport", label: "Security Report", Icon: ShieldCheck },
     { to: "/Revenuereport", label: "Revenue Report", Icon: TrendingUp },
     ...(withSalesInventory ? [
@@ -164,6 +160,7 @@ const reportLinks = (withSalesInventory, withExpenseCap) => [
     ] : []),
     { to: "/reports/income-expense", label: "Income & Expense", Icon: Scale },
     ...(withExpenseCap ? [{ to: "/reports/expense-cap", label: "Expense Cap Report", Icon: Gauge }] : []),
+    ...(withCloseReport ? [{ to: "/CloseReport", label: "Close Report", Icon: FolderClosed }] : []),
 ];
 
 // The menu each role sees, in order (same links and rules as before the redesign)
@@ -176,38 +173,28 @@ const buildMenu = (user, { isAdminOrSuperAdmin, isClusterManager, isFinancialHea
     const financialSummary = navLink("financial-summary", "Financial Summary", FileText, "/datewisedaybook");
     const recordExpense = navLink("record-expense", "Record Expense", Wallet, "/record-expense",
         ["/record-expenses", "/record-expense/new", "/direct-expenses", "/indirect-expenses"]);
-    const closeReport = navLink("close-report", "Close Report", FolderClosed, "/CloseReport");
     const adminClose = navLink("admin-close", "Admin Close", LockKeyhole, "/AdminClose");
     const lateClosures = navLink("late-closures", "Late Closures", CalendarClock, "/PendingDaybookClosures");
     const income = navLink("income", "Income", HandCoins, "/income");
-    const reports = (withSalesInventory, withExpenseCap) =>
-        navGroup("reports", "Reports", ChartColumn, reportLinks(withSalesInventory, withExpenseCap), ["/reports/"]);
+    const reports = (withSalesInventory, withExpenseCap, withCloseReport = false) =>
+        navGroup("reports", "Reports", ChartColumn, reportLinks(withSalesInventory, withExpenseCap, withCloseReport), ["/reports/"]);
     const purchase = navGroup("purchase", "Purchase", Truck, PURCHASE_LINKS, ["/purchase/"]);
     const ledgers = navGroup("ledgers", "Ledgers", NotebookTabs, LEDGER_LINKS, ["/ledgers/"]);
 
     // Cluster manager: Financial Summary and Reports only
     if (isClusterManager) {
-        return [financialSummary, reports(true, true)];
+        return { rail: [financialSummary, reports(true, true)], account: [] };
     }
 
     if (isFinancialHead) {
-        return [
-            dashboard,
-            financialSummary,
-            recordExpense,
-            closeReport,
-            adminClose,
-            lateClosures,
-            reports(true, true),
-            purchase,
-            ledgers,
-            income,
-            navLink("expenses", "Expenses", Receipt, "/expenses"),
-        ];
+        return {
+            rail: [dashboard, financialSummary, recordExpense, reports(true, true, true), purchase, ledgers, income],
+            account: [adminClose, lateClosures, navLink("expenses", "All Expenses", Receipt, "/expenses")],
+        };
     }
 
     const seesAdminTools = isAdminPower || user?.locCode === "102";
-    return [
+    const rail = [
         isAdminOrSuperAdmin && dashboard,
         navLink("daybook", "Day Book", BookOpen, "/daybook"),
         financialSummary,
@@ -216,15 +203,18 @@ const buildMenu = (user, { isAdminOrSuperAdmin, isClusterManager, isFinancialHea
             ["/inventory/", "/shoe-sales/items", "/shoe-sales/item-groups", "/shoe-sales/inactive"]),
         isAdminOrWarehouse && purchase,
         canSeeLedgers && ledgers,
-        reports(hasSalesInventoryAccess, isAdminOrSuperAdmin),
+        reports(hasSalesInventoryAccess, isAdminOrSuperAdmin, seesAdminTools && isAdminPower),
         income,
         isAdminOrSuperAdmin && recordExpense,
-        navLink("expenses", "All Expenses", Receipt, "/expenses"),
-        seesAdminTools && isAdminPower && closeReport,
+    ].filter(Boolean);
+    // These live in the account box (opened from the avatar) instead of the rail
+    const account = [
         seesAdminTools && isAdminOrSuperRole && adminClose,
         seesAdminTools && isAdminOrSuperRole && lateClosures,
+        navLink("expenses", "All Expenses", Receipt, "/expenses"),
         seesAdminTools && isAdminOrSuperRole && navGroup("manage-users", "Manage Users", Users, MANAGE_USERS_LINKS, ["/manage-users/"]),
     ].filter(Boolean);
+    return { rail, account };
 };
 
 const isGroup = (item) => Array.isArray(item.links);
@@ -268,7 +258,7 @@ const Nav = () => {
     // Logins made from Add New Store carry salesInventoryAccess; older ones are on the list
     const hasSalesInventoryAccess = isAdmin || isInAllowedList || currentuser?.salesInventoryAccess === true;
 
-    const menu = buildMenu(currentuser, {
+    const { rail: menu, account: accountMenu } = buildMenu(currentuser, {
         isAdminOrSuperAdmin,
         isClusterManager,
         isFinancialHead,
@@ -804,6 +794,37 @@ const Nav = () => {
                             <span className="text-[11px] text-purple-400 capitalize font-medium">{userRoleLabel}</span>
                         </div>
                     </div>
+
+                    {accountMenu.length > 0 && (
+                        <div className="pb-3 border-b border-zinc-800 flex flex-col gap-[2px] max-h-[50vh] overflow-y-auto">
+                            {accountMenu.map((item) => {
+                                const rowClass = (active) => `flex items-center gap-3 px-2.5 py-2 rounded-[10px] text-[13px] no-underline transition-colors ${active ? "bg-[#a855f7] text-white!" : "text-zinc-300! hover:bg-[#27272a] hover:text-white!"}`;
+                                const { Icon } = item;
+                                if (isGroup(item)) {
+                                    return (
+                                        <div key={item.key} className="flex flex-col gap-[2px] pt-1">
+                                            <div className="flex items-center gap-3 px-2.5 py-1 text-[11px] uppercase tracking-wide text-zinc-500 font-semibold">
+                                                <Icon size={14} aria-hidden="true" />
+                                                <span>{item.label}</span>
+                                            </div>
+                                            {item.links.map(({ to, label, Icon: LinkIcon }) => (
+                                                <Link key={to} to={to} role="menuitem" onClick={() => setUserMenu(null)} className={`${rowClass(isRowCurrent(to, activePath))} pl-6`}>
+                                                    <LinkIcon size={15} aria-hidden="true" />
+                                                    <span>{label}</span>
+                                                </Link>
+                                            ))}
+                                        </div>
+                                    );
+                                }
+                                return (
+                                    <Link key={item.key} to={item.to} role="menuitem" onClick={() => setUserMenu(null)} className={rowClass(isLinkActive(item, activePath))}>
+                                        <Icon size={16} aria-hidden="true" />
+                                        <span>{item.label}</span>
+                                    </Link>
+                                );
+                            })}
+                        </div>
+                    )}
 
                     <button
                         type="button"

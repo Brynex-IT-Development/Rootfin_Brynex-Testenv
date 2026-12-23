@@ -3,7 +3,6 @@ import { useEnterToSave } from "../hooks/useEnterToSave";
 import { createPortal } from "react-dom";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Search, X, Plus, ChevronDown, Trash2, RefreshCw } from "lucide-react";
-import Head from "../components/Head";
 import Header from "../components/Header";
 import baseUrl from "../api/api";
 import { mapLocNameToWarehouse as mapWarehouse } from "../utils/warehouseMapping";
@@ -45,16 +44,16 @@ const findMatchingWarehouseStock = (warehouseStocks, targetWarehouse) => {
 };
 
 const Label = ({ children, required = false }) => (
-  <span className={`text-xs font-semibold uppercase tracking-[0.18em] ${required ? "text-[#ef4444]" : "text-[#64748b]"}`}>
+  <span className="block text-base text-[#111827]">
     {children}
-    {required && <span className="ml-0.5">*</span>}
+    {required && <span className="ml-0.5 text-[#ef4444]">*</span>}
   </span>
 );
 
 const Input = ({ placeholder = "", className = "", ...props }) => {
-  const baseClasses = "w-full rounded-md border border-[#d7dcf5] bg-white text-sm text-[#1f2937] placeholder:text-[#9ca3af] focus:border-[#2563eb] focus:outline-none focus:ring-1 focus:ring-[#2563eb] transition-colors";
-  const tableInputClasses = "h-[36px] px-[10px] py-[6px]";
-  const defaultClasses = "px-3 py-2.5";
+  const baseClasses = "w-full rounded-none border border-[#e5e7eb] bg-white text-sm text-[#1f2937] placeholder:text-[#9ca3af] focus:border-[#a855f7] focus:outline-none focus:ring-2 focus:ring-[#a855f7]/15 transition-colors";
+  const tableInputClasses = "h-11 px-3";
+  const defaultClasses = "h-12 px-4";
   
   const isTableInput = className.includes("table-input");
   const finalClasses = `${baseClasses} ${isTableInput ? tableInputClasses : defaultClasses} ${className}`;
@@ -69,9 +68,9 @@ const Input = ({ placeholder = "", className = "", ...props }) => {
 };
 
 const Select = ({ className = "", ...props }) => {
-  const baseClasses = "w-full rounded-md border border-[#d7dcf5] bg-white text-sm text-[#1f2937] focus:border-[#2563eb] focus:outline-none focus:ring-1 focus:ring-[#2563eb] transition-colors cursor-pointer appearance-none bg-[url('data:image/svg+xml;charset=UTF-8,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23666%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpolyline points=%226 9 12 15 18 9%22%3E%3C/polyline%3E%3C/svg%3E')] bg-[length:16px_16px] bg-[right_0.5rem_center] bg-no-repeat pr-8";
-  const tableInputClasses = "h-[36px] px-[10px] py-[6px]";
-  const defaultClasses = "px-3 py-2.5 h-10";
+  const baseClasses = "w-full rounded-none border border-[#e5e7eb] bg-white text-sm text-[#1f2937] focus:border-[#a855f7] focus:outline-none focus:ring-2 focus:ring-[#a855f7]/15 transition-colors cursor-pointer appearance-none bg-[url('data:image/svg+xml;charset=UTF-8,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23666%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpolyline points=%226 9 12 15 18 9%22%3E%3C/polyline%3E%3C/svg%3E')] bg-[length:16px_16px] bg-[right_1rem_center] bg-no-repeat pr-10";
+  const tableInputClasses = "h-11 px-3";
+  const defaultClasses = "h-12 px-4";
   
   const isTableInput = className.includes("table-input");
   const finalClasses = `${baseClasses} ${isTableInput ? tableInputClasses : defaultClasses} ${className}`;
@@ -80,9 +79,6 @@ const Select = ({ className = "", ...props }) => {
     <select
       {...props}
       className={finalClasses}
-      style={{
-        maxHeight: '40px',
-      }}
     />
   );
 };
@@ -163,7 +159,7 @@ const CompactDropdown = ({ value, onChange, options, placeholder = "Select...", 
         zIndex: 999999,
       }}
     >
-      <div className="rounded-lg shadow-lg bg-white border border-[#d7dcf5] overflow-hidden">
+      <div className="rounded-none shadow-lg bg-white border border-[#d7dcf5] overflow-hidden">
         <div className="flex items-center gap-2 border-b border-[#e2e8f0] px-2 py-1.5 bg-[#fafbff]">
           <Search size={12} className="text-[#94a3b8]" />
           <input
@@ -192,7 +188,7 @@ const CompactDropdown = ({ value, onChange, options, placeholder = "Select...", 
                   }}
                   className={`px-3 py-1.5 text-sm cursor-pointer transition-colors ${
                     isSelected
-                      ? "bg-[#2563eb] text-white"
+                      ? "bg-[#a855f7] text-white"
                       : "text-[#1f2937] hover:bg-[#f1f5f9]"
                   }`}
                 >
@@ -217,7 +213,7 @@ const CompactDropdown = ({ value, onChange, options, placeholder = "Select...", 
           value={selectedLabel}
           placeholder={placeholder}
           required={required}
-          className="w-full h-10 rounded-md border border-[#d7dcf5] bg-white text-sm text-[#1f2937] placeholder:text-[#9ca3af] focus:border-[#2563eb] focus:outline-none focus:ring-1 focus:ring-[#2563eb] transition-colors cursor-pointer px-3 py-2.5 pr-8 appearance-none bg-[url('data:image/svg+xml;charset=UTF-8,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23666%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpolyline points=%226 9 12 15 18 9%22%3E%3C/polyline%3E%3C/svg%3E')] bg-[length:16px_16px] bg-[right_0.5rem_center] bg-no-repeat"
+          className="w-full h-12 rounded-none border border-[#e5e7eb] bg-white text-sm text-[#1f2937] placeholder:text-[#9ca3af] focus:border-[#a855f7] focus:outline-none focus:ring-2 focus:ring-[#a855f7]/15 transition-colors cursor-pointer px-4 pr-10 appearance-none bg-[url('data:image/svg+xml;charset=UTF-8,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23666%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cpolyline points=%226 9 12 15 18 9%22%3E%3C/polyline%3E%3C/svg%3E')] bg-[length:16px_16px] bg-[right_1rem_center] bg-no-repeat"
         />
       </div>
       {typeof document !== "undefined" && document.body && createPortal(dropdownPortal, document.body)}
@@ -626,7 +622,7 @@ const ItemDropdown = ({ rowId, value, onChange, warehouse, onStockFetched, userW
         zIndex: 999999,
       }}
     >
-      <div className="rounded-xl shadow-xl bg-white border border-[#d7dcf5] overflow-hidden" style={{ width: '500px', maxWidth: '90vw' }}>
+      <div className="rounded-none shadow-xl bg-white border border-[#d7dcf5] overflow-hidden" style={{ width: '500px', maxWidth: '90vw' }}>
         <div className="flex items-center gap-2 border-b border-[#e2e8f0] px-3 py-2.5 bg-[#fafbff]">
           <Search size={14} className="text-[#94a3b8]" />
           <input
@@ -715,7 +711,7 @@ const ItemDropdown = ({ rowId, value, onChange, warehouse, onStockFetched, userW
           readOnly
           placeholder="Type or click to select an item."
           value={selectedItem ? selectedItem.itemName : ""}
-          className="w-full h-[36px] rounded-md border border-[#d7dcf5] bg-white text-sm text-[#1f2937] placeholder:text-[#9ca3af] focus:border-[#2563eb] focus:outline-none focus:ring-1 focus:ring-[#2563eb] transition-colors cursor-pointer px-[10px] py-[6px]"
+          className="w-full h-11 rounded-none border border-[#e5e7eb] bg-white text-sm text-[#1f2937] placeholder:text-[#9ca3af] focus:border-[#a855f7] focus:outline-none focus:ring-2 focus:ring-[#a855f7]/15 transition-colors cursor-pointer px-3"
         />
       </div>
       {typeof document !== "undefined" && document.body && createPortal(dropdownPortal, document.body)}
@@ -1327,6 +1323,14 @@ const InventoryAdjustmentCreate = () => {
   const handleDeleteRow = (rowId) => {
     setTableRows(rows => rows.filter(row => row.id !== rowId));
   };
+
+  // When an item is picked in the last row, add a fresh empty row below it
+  // (empty rows are skipped when saving)
+  useEffect(() => {
+    const last = tableRows[tableRows.length - 1];
+    if (last && last.itemName) handleAddRow();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tableRows]);
   
   // Save adjustment
   const handleSave = async (status = "draft") => {
@@ -1477,177 +1481,176 @@ const InventoryAdjustmentCreate = () => {
   return (
     <>
       <Header title={isEditMode ? "Edit Adjustment" : "New Adjustment"} />
-    <div className={`transition-all duration-300 p-3 sm:p-6 bg-[#f5f7fb] min-h-screen ${isSidebarOpen ? 'lg:ml-64 ml-0' : 'ml-0'}`}>
-      <Head
-        title={isEditMode ? "Edit Adjustment" : "New Adjustment"}
-        description=""
-        actions={
-          <Link
-            to="/inventory/adjustments"
-            className="inline-flex h-9 items-center gap-2 rounded-md border border-[#cbd5f5] px-4 text-sm font-medium text-[#1f2937] transition hover:bg-white"
-          >
-            Back to list
-          </Link>
-        }
-      />
+    <div className={`transition-all duration-300 p-4 sm:p-6 bg-[#F9FAFB] min-h-screen ${isSidebarOpen ? 'lg:ml-64 ml-0' : 'ml-0'}`}>
+      <div className="flex items-center justify-end mb-5">
+        <Link
+          to="/inventory/adjustments"
+          className="inline-flex h-11 items-center gap-2 rounded-none border border-[#e5e7eb] bg-white px-5 text-sm font-medium text-[#475569] transition-colors hover:bg-[#F9FAFB]"
+        >
+          <X size={15} />
+          Close
+        </Link>
+      </div>
 
-      <div className="rounded-3xl border border-[#e1e5f5] bg-white shadow-[0_18px_60px_-28px_rgba(15,23,42,0.22)]">
-        <div className="flex items-center justify-between border-b border-[#e6e9f4] px-8 py-5 text-sm text-[#475569]">
-          <div className="font-semibold text-lg text-[#1f2937]">
-            {isEditMode ? "Edit Adjustment" : "New Adjustment"}
+      <div className="space-y-6">
+        {/* ── Adjustment details ── */}
+        <section className="rounded-none border border-[#e5e7eb] bg-white p-6 md:p-8 shadow-sm">
+          <span className="block text-sm font-semibold tracking-wide text-[#9333ea] uppercase">Adjustment Details</span>
+          <div className="mt-1 flex items-center justify-between">
+            <span className="text-lg font-semibold text-[#111827]">{isEditMode ? "Edit Adjustment" : "New Adjustment"}</span>
           </div>
-        </div>
 
-        <div className="px-8 py-8 space-y-8">
-          {/* Mode of adjustment */}
-          <section className="grid gap-3 md:grid-cols-[220px_1fr] items-center text-sm text-[#475569]">
-            <label className="font-medium text-[#1f2937]">Mode of adjustment</label>
-            <div className="flex items-center gap-6 text-sm text-[#1f2937]">
-              <label className="inline-flex items-center gap-2">
-                <input
-                  type="radio"
-                  name="adjustmentType"
-                  value="quantity"
-                  checked={adjustmentType === "quantity"}
-                  onChange={(e) => setAdjustmentType(e.target.value)}
-                  className="text-[#3762f9]"
-                />
-                Quantity Adjustment
-              </label>
-              <label className="inline-flex items-center gap-2">
-                <input
-                  type="radio"
-                  name="adjustmentType"
-                  value="value"
-                  checked={adjustmentType === "value"}
-                  onChange={(e) => setAdjustmentType(e.target.value)}
-                  className="text-[#3762f9]"
-                />
-                Value Adjustment
-              </label>
-            </div>
-          </section>
-
-          {/* Form fields */}
-          <section className="grid gap-5 md:grid-cols-2">
-            <div className="space-y-2">
-              <Label>Reference Number</Label>
-              <div className="flex items-center gap-2">
-                <Input
-                  type="text"
-                  value={referenceNumberLoading ? "Generating..." : (referenceNumber || "")}
-                  onChange={(e) => setReferenceNumber(e.target.value)}
-                  placeholder={referenceNumberLoading ? "Generating..." : "Enter reference number"}
-                  disabled={referenceNumberLoading}
-                  className={referenceNumberLoading ? "opacity-50 cursor-not-allowed" : ""}
-                />
-                <button
-                  type="button"
-                  onClick={handleRegenerateReferenceNumber}
-                  disabled={referenceNumberLoading}
-                  className="p-2 text-[#64748b] hover:text-[#1f2937] hover:bg-[#f1f5f9] rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                  title="Generate new reference number"
-                >
-                  <RefreshCw size={18} className={referenceNumberLoading ? "animate-spin" : ""} />
-                </button>
+          <div className="mt-7 grid gap-x-12 gap-y-6 lg:grid-cols-2">
+              <div className="flex flex-col md:flex-row md:items-center gap-2 md:gap-6">
+                <span className="md:w-44 shrink-0 text-base text-[#111827]">Mode</span>
+                <div className="flex-1 min-w-0">
+                  <div className="inline-flex h-12 rounded-none border border-[#e5e7eb] overflow-hidden bg-white">
+                    {[["quantity", "Quantity"], ["value", "Value"]].map(([val, text]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        onClick={() => setAdjustmentType(val)}
+                        className={`h-full! border-0! px-6 text-sm! font-semibold transition-colors ${adjustmentType === val ? "bg-[#a855f7] text-white" : "bg-white text-[#475569] hover:bg-[#F9FAFB]"}`}
+                      >
+                        {text}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
-            </div>
-            <div className="space-y-2">
-              <Label required>Date</Label>
-              <Input
-                type="date"
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                required
-              />
-            </div>
-            <div className="space-y-2">
-              <Label required>Account</Label>
-              <CompactDropdown
-                value={account}
-                onChange={(e) => setAccount(e.target.value)}
-                options={accountOptions}
-                placeholder="Select an account"
-                required
-              />
-            </div>
-            <div className="space-y-2">
-              <Label required>Reason</Label>
-              <CompactDropdown
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                options={reasonOptions}
-                placeholder="Select a reason"
-                required
-              />
-            </div>
-            <div className="space-y-2">
-              <Label required>Branch</Label>
-              <CompactDropdown
-                value={branch}
-                onChange={(e) => {
-                  const newBranch = e.target.value;
-                  console.log(`📍 Branch selected: ${newBranch}`);
-                  setBranch(newBranch);
-                }}
-                options={branchOptions}
-                placeholder="Select a branch"
-                required
-              />
-            </div>
-            <div className="space-y-2">
-              <Label required>Warehouse Name</Label>
-              <Select
-                value={warehouse}
-                onChange={(e) => setWarehouse(e.target.value)}
-                required
-              >
-                {warehouseOptions.map(w => (
-                  <option key={w} value={w}>{w}</option>
-                ))}
-              </Select>
-            </div>
-          </section>
+              <div className="flex flex-col md:flex-row md:items-center gap-2 md:gap-6">
+                <span className="md:w-44 shrink-0 text-base text-[#111827]">Reference Number</span>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-3">
+                    <div className="flex-1">
+                        <Input
+                          type="text"
+                          value={referenceNumberLoading ? "Generating..." : (referenceNumber || "")}
+                          onChange={(e) => setReferenceNumber(e.target.value)}
+                          placeholder={referenceNumberLoading ? "Generating..." : "Enter reference number"}
+                          disabled={referenceNumberLoading}
+                          className={referenceNumberLoading ? "opacity-50 cursor-not-allowed" : ""}
+                        />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleRegenerateReferenceNumber}
+                      disabled={referenceNumberLoading}
+                      className="grid! place-items-center w-12 h-12 shrink-0 rounded-none border! border-[#DDD6FE]! bg-[#F5F3FF] text-[#9333ea] hover:bg-[#EDE9FE] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                      title="Generate new reference number"
+                    >
+                      <RefreshCw size={16} className={referenceNumberLoading ? "animate-spin" : ""} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div className="flex flex-col md:flex-row md:items-center gap-2 md:gap-6">
+                <span className="md:w-44 shrink-0 text-base text-[#111827]">Date <span className="text-[#ef4444]">*</span></span>
+                <div className="flex-1 min-w-0">
+                <Input
+                  type="date"
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  required
+                />
+                </div>
+              </div>
+              <div className="flex flex-col md:flex-row md:items-center gap-2 md:gap-6">
+                <span className="md:w-44 shrink-0 text-base text-[#111827]">Account <span className="text-[#ef4444]">*</span></span>
+                <div className="flex-1 min-w-0">
+                <CompactDropdown
+                  value={account}
+                  onChange={(e) => setAccount(e.target.value)}
+                  options={accountOptions}
+                  placeholder="Select an account"
+                  required
+                />
+                </div>
+              </div>
+              <div className="flex flex-col md:flex-row md:items-center gap-2 md:gap-6">
+                <span className="md:w-44 shrink-0 text-base text-[#111827]">Reason <span className="text-[#ef4444]">*</span></span>
+                <div className="flex-1 min-w-0">
+                <CompactDropdown
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  options={reasonOptions}
+                  placeholder="Select a reason"
+                  required
+                />
+                </div>
+              </div>
+              <div className="flex flex-col md:flex-row md:items-center gap-2 md:gap-6">
+                <span className="md:w-44 shrink-0 text-base text-[#111827]">Branch <span className="text-[#ef4444]">*</span></span>
+                <div className="flex-1 min-w-0">
+                <CompactDropdown
+                  value={branch}
+                  onChange={(e) => {
+                    const newBranch = e.target.value;
+                    console.log(`📍 Branch selected: ${newBranch}`);
+                    setBranch(newBranch);
+                  }}
+                  options={branchOptions}
+                  placeholder="Select a branch"
+                  required
+                />
+                </div>
+              </div>
+              <div className="flex flex-col md:flex-row md:items-center gap-2 md:gap-6">
+                <span className="md:w-44 shrink-0 text-base text-[#111827]">Warehouse <span className="text-[#ef4444]">*</span></span>
+                <div className="flex-1 min-w-0">
+                <Select
+                  value={warehouse}
+                  onChange={(e) => setWarehouse(e.target.value)}
+                  required
+                >
+                  {warehouseOptions.map(w => (
+                    <option key={w} value={w}>{w}</option>
+                  ))}
+                </Select>
+                </div>
+              </div>
+          </div>
 
-          {/* Description */}
-          <section className="space-y-3">
-            <Label>Description</Label>
+          <div className="mt-6 flex flex-col md:flex-row gap-2 md:gap-6">
+            <span className="md:w-44 shrink-0 text-base text-[#111827] md:pt-3">Description</span>
             <textarea
               rows={3}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              className="w-full rounded-lg border border-[#d7dcf5] px-3 py-2 text-sm text-[#1f2937] focus:border-[#94a3b8] focus:outline-none"
+              className="flex-1 rounded-none border border-[#e5e7eb] px-4 py-3 text-sm text-[#1f2937] placeholder:text-[#9ca3af] focus:border-[#a855f7] focus:outline-none focus:ring-2 focus:ring-[#a855f7]/15 transition-colors resize-none"
               placeholder="Max. 500 characters"
               maxLength={500}
             />
-          </section>
+          </div>
+        </section>
 
-          {/* Items table */}
-          <section className="rounded-2xl border border-[#e4e7f1] bg-[#f9fafc]">
+        {/* ── Items ── */}
+        <section className="rounded-none border border-[#e5e7eb] bg-white shadow-sm overflow-hidden">
+          <div className="overflow-x-auto">
             <table className="w-full border-collapse text-sm text-[#1f2937]">
-              <thead className="border-b border-[#e2e8f0] text-xs font-semibold uppercase tracking-[0.18em] text-[#6b7280] bg-[#f8f9fc]">
+              <thead className="bg-[#1e1e1e] text-xs font-semibold uppercase tracking-wide text-white">
                 <tr>
-                  <th className="px-4 py-3 text-left">Item Details</th>
-                  <th className="px-4 py-3 text-left">Quantity Available</th>
+                  <th className="px-4 py-4 text-left">Item Details</th>
+                  <th className="px-4 py-4 text-left">Quantity Available</th>
                   {adjustmentType === "quantity" ? (
                     <>
-                      <th className="px-4 py-3 text-left">New Quantity on Hand</th>
-                      <th className="px-4 py-3 text-left">Quantity Adjusted</th>
+                      <th className="px-4 py-4 text-left">New Quantity on Hand</th>
+                      <th className="px-4 py-4 text-left">Quantity Adjusted</th>
                     </>
                   ) : (
                     <>
-                      <th className="px-4 py-3 text-left">New Quantity on Hand</th>
-                      <th className="px-4 py-3 text-left">Unit Cost</th>
-                      <th className="px-4 py-3 text-left">New Value</th>
-                      <th className="px-4 py-3 text-left">Value Adjusted</th>
+                      <th className="px-4 py-4 text-left">New Quantity on Hand</th>
+                      <th className="px-4 py-4 text-left">Unit Cost</th>
+                      <th className="px-4 py-4 text-left">New Value</th>
+                      <th className="px-4 py-4 text-left">Value Adjusted</th>
                     </>
                   )}
-                  <th className="px-4 py-3 text-left w-12"></th>
+                  <th className="px-4 py-4 text-left w-12"></th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="divide-y divide-[#F3F4F6]">
                 {tableRows.map((row) => (
-                  <tr key={row.id} className="border-b border-[#eef0f8]">
+                  <tr key={row.id} className="hover:bg-[#F5F3FF]/40 transition-colors">
                     <td className="px-4 py-4">
                       <ItemDropdown
                         rowId={row.id}
@@ -1716,7 +1719,7 @@ const InventoryAdjustmentCreate = () => {
                     <td className="px-4 py-4">
                       <button
                         onClick={() => handleDeleteRow(row.id)}
-                        className="text-[#ef4444] hover:text-[#dc2626] transition-colors"
+                        className="inline-flex! items-center justify-center w-9 h-9 rounded-none border! border-[#fecaca]! bg-white text-[#ef4444] hover:bg-[#fef2f2] transition-colors"
                         title="Delete row"
                       >
                         <Trash2 size={16} />
@@ -1726,50 +1729,68 @@ const InventoryAdjustmentCreate = () => {
                 ))}
               </tbody>
             </table>
-            <div className="flex flex-wrap items-center gap-3 px-4 py-3 text-sm border-t border-[#e2e8f0]">
+          </div>
+          <div className="px-6 py-4 border-t border-[#F3F4F6]">
+            <button
+              onClick={handleAddRow}
+              className="inline-flex! items-center gap-2 h-11 rounded-none border! border-[#e5e7eb]! bg-[#F9FAFB] px-5 text-sm! font-semibold text-[#475569] hover:bg-[#F3F4F6] transition-colors"
+            >
+              <Plus size={16} />
+              Add Row
+            </button>
+          </div>
+        </section>
+
+        {/* ── Summary + actions (same look as the Bill Summary) ── */}
+        <div className="grid gap-6 lg:grid-cols-[1fr_440px] items-start">
+          <div className="hidden lg:block" />
+          <section className="rounded-none border border-[#e5e7eb] bg-white p-6 md:p-8 shadow-sm space-y-6">
+            <div>
+              <span className="block text-sm font-semibold tracking-wide text-[#9333ea] uppercase">Adjustment Summary</span>
+              <div className="mt-1 flex items-center justify-between text-lg font-semibold text-[#111827]">
+                <span>Items</span>
+                <span>{tableRows.filter((r) => r.item || r.itemName).length}</span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between">
+              <span className="text-base text-[#111827]">Mode</span>
+              <span className="text-base text-[#475569]">{adjustmentType === "quantity" ? "Quantity Adjustment" : "Value Adjustment"}</span>
+            </div>
+
+            <div className="flex items-center justify-between">
+              <span className="text-base text-[#111827]">Warehouse</span>
+              <span className="text-base text-[#475569] truncate max-w-[220px]">{warehouse || "-"}</span>
+            </div>
+
+            <div className="flex items-center justify-between pt-6 border-t border-[#e5e7eb]">
+              <span className="text-xl font-semibold text-[#111827]">
+                {adjustmentType === "quantity" ? "Total Qty Adjusted" : "Total Value Adjusted"}
+              </span>
+              <span className="text-2xl font-bold text-[#111827]">
+                {adjustmentType === "quantity"
+                  ? tableRows.reduce((sum, r) => sum + (Number(r.quantityAdjusted) || 0), 0).toFixed(2)
+                  : `₹ ${tableRows.reduce((sum, r) => sum + (Number(r.valueAdjusted) || 0), 0).toFixed(2)}`}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-4">
               <button
-                onClick={handleAddRow}
-                className="rounded-md border border-[#d7dcf5] px-3 py-2 text-sm font-medium text-[#475569] transition hover:bg-white flex items-center gap-2"
+                onClick={() => handleSave("draft")}
+                disabled={saving}
+                className="flex-1 h-14 rounded-none border! border-[#e5e7eb]! bg-[#EEEEEE] text-base! font-medium text-[#111827] hover:bg-[#E5E5E5] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                <Plus size={16} />
-                Add New Row
+                {saving ? "Saving..." : "Save as Draft"}
+              </button>
+              <button
+                onClick={() => handleSave(isSuperAdmin ? "adjusted" : "pending_approval")}
+                disabled={saving}
+                className="flex-1 h-14 rounded-none border-0! bg-[#a855f7] text-base! font-medium text-white hover:bg-[#9333ea] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {saving ? "Saving..." : isSuperAdmin ? "Convert to Adjusted" : "Submit for Approval"}
               </button>
             </div>
           </section>
-        </div>
-
-        {/* Action buttons */}
-        <div className="flex flex-wrap items-center gap-3 border-t border-[#e6e9f4] bg-[#f9fafc] px-8 py-4 text-sm">
-          <button
-            onClick={() => handleSave("draft")}
-            disabled={saving}
-            className="rounded-md border border-[#d7dcf5] px-4 py-2 text-sm font-medium text-[#475569] transition hover:bg-white disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {saving ? "Saving..." : "Save as Draft"}
-          </button>
-          {isSuperAdmin ? (
-            <button
-              onClick={() => handleSave("adjusted")}
-              disabled={saving}
-              className="rounded-md border border-[#d7dcf5] px-4 py-2 text-sm font-medium text-[#475569] transition hover:bg-white disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {saving ? "Saving..." : "Convert to Adjusted"}
-            </button>
-          ) : (
-            <button
-              onClick={() => handleSave("pending_approval")}
-              disabled={saving}
-              className="rounded-md border border-indigo-200 bg-indigo-50 px-4 py-2 text-sm font-medium text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {saving ? "Saving..." : "Submit for Approval"}
-            </button>
-          )}
-          <Link
-            to="/inventory/adjustments"
-            className="rounded-md border border-[#d7dcf5] px-4 py-2 text-sm font-medium text-[#475569] transition hover:bg-white"
-          >
-            Cancel
-          </Link>
         </div>
       </div>
     </div>

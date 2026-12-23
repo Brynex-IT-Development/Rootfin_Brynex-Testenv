@@ -11,9 +11,9 @@ import useSidebar from "../hooks/useSidebar";
 import Header from "../components/Header";
 
 const Label = ({ children, required = false }) => (
-  <span className={`text-xs font-semibold uppercase tracking-[0.18em] ${required ? "text-[#ef4444]" : "text-[#64748b]"}`}>
+  <span className="block text-sm font-medium text-[#1f2937]">
     {children}
-    {required && <span className="ml-0.5">*</span>}
+    {required && <span className="ml-0.5 text-[#ef4444]">*</span>}
   </span>
 );
 
@@ -21,7 +21,7 @@ const Input = ({ placeholder = "", className = "", ...props }) => {
   const isSidebarOpen = useSidebar();
   const baseClasses = "w-full rounded-lg border border-[#d7dcf5] bg-white text-sm text-[#1f2937] placeholder:text-[#9ca3af] focus:border-[#6366f1] focus:outline-none focus:ring-2 focus:ring-[#6366f1]/20 transition-all";
   const tableInputClasses = "h-[40px] px-3 py-2";
-  const defaultClasses = "px-4 py-3";
+  const defaultClasses = "h-12 px-4";
   
   const isTableInput = className.includes("table-input");
   const finalClasses = `${baseClasses} ${isTableInput ? tableInputClasses : defaultClasses} ${className}`;
@@ -38,7 +38,7 @@ const Input = ({ placeholder = "", className = "", ...props }) => {
 const Select = ({ className = "", ...props }) => {
   const baseClasses = "w-full rounded-lg border border-[#d7dcf5] bg-white text-sm text-[#1f2937] focus:border-[#6366f1] focus:outline-none focus:ring-2 focus:ring-[#6366f1]/20 transition-all cursor-pointer";
   const tableInputClasses = "h-[40px] px-3 py-2";
-  const defaultClasses = "px-4 py-3";
+  const defaultClasses = "h-12 px-4";
   
   const isTableInput = className.includes("table-input");
   const finalClasses = `${baseClasses} ${isTableInput ? tableInputClasses : defaultClasses} ${className}`;
@@ -216,11 +216,13 @@ const TaxDropdown = ({ rowId, value, onChange, taxOptions, nonTaxableOptions, on
   return (
     <>
       <div className="relative w-full overflow-visible m-0 p-0">
-        <button
+        <div
           ref={buttonRef}
           onClick={toggleDropdown}
-          type="button"
-          className="tax-dropdown-button w-full h-[36px] rounded-md border border-[#d7dcf5] bg-white text-sm text-[#1f2937] focus:border-[#2563eb] focus:outline-none focus:ring-1 focus:ring-[#2563eb] transition-colors cursor-pointer flex items-center justify-between px-[10px] py-[6px] m-0"
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleDropdown(e); } }}
+          className="w-full h-[40px] rounded-lg border border-[#d7dcf5] bg-white text-sm text-[#1f2937] focus:border-[#2563eb] focus:outline-none focus:ring-1 focus:ring-[#2563eb] transition-colors cursor-pointer flex items-center justify-between px-[10px] py-[6px] m-0"
         >
           <div className="flex items-center gap-2 flex-1 min-w-0">
             <span className="truncate text-left">
@@ -242,7 +244,7 @@ const TaxDropdown = ({ rowId, value, onChange, taxOptions, nonTaxableOptions, on
             className={`text-[#1f2937] transition-transform shrink-0 ml-1.5 ${isOpen ? "rotate-180" : ""}`}
             strokeWidth={2}
           />
-        </button>
+        </div>
       </div>
       {typeof document !== "undefined" && document.body && createPortal(dropdownPortal, document.body)}
     </>
@@ -841,53 +843,23 @@ const ItemDropdown = ({ rowId, value, description, onDescriptionChange, onChange
     <>
       {selectedItem ? (
         <div className="relative w-full overflow-visible m-0 p-0">
-          <div className="space-y-2">
-            <div className="font-medium text-sm text-[#1f2937]">
+          <div
+            ref={buttonRef}
+            onClick={toggleDropdown}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleDropdown(e); } }}
+            title="Click to change item"
+            className="w-full h-[40px] rounded-lg border border-[#d7dcf5] bg-white px-3 flex items-center justify-between gap-2 cursor-pointer hover:border-[#6366f1] transition-colors"
+          >
+            <span className="truncate text-sm font-medium text-[#1f2937]">
               {selectedItem.itemName || "Unnamed Item"}
-            </div>
-            <div className="text-xs text-[#64748b]">
-              SKU: {selectedItem.sku || "N/A"}
-            </div>
-            <textarea
-              placeholder="Add a description to your item"
-              value={description || ""}
-              onChange={(e) => {
-                if (onDescriptionChange) {
-                  onDescriptionChange(e.target.value);
-                }
-              }}
-              className="w-full min-h-[60px] rounded-md border border-[#d7dcf5] bg-white text-xs text-[#1f2937] placeholder:text-[#9ca3af] focus:border-[#2563eb] focus:outline-none focus:ring-1 focus:ring-[#2563eb] transition-colors px-2 py-1.5 resize-none"
-              onClick={(e) => e.stopPropagation()}
-            />
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-[#2563eb] text-white">
-                {(selectedItem.type || "goods").toUpperCase()}
-              </span>
-              {selectedItem.hsnCode && (
-                <div className="flex items-center gap-1 text-xs text-[#64748b]">
-                  <span>HSN Code: {selectedItem.hsnCode}</span>
-                  <button
-                    type="button"
-                    className="text-[#64748b] hover:text-[#1f2937] transition-colors p-0.5"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                    }}
-                    title="Edit HSN Code"
-                  >
-                    <Pencil size={12} />
-                  </button>
-                </div>
-              )}
-            </div>
-            <button
-              ref={buttonRef}
-              onClick={toggleDropdown}
-              type="button"
-              className="text-xs text-[#2563eb] hover:text-[#1d4ed8] hover:underline transition-colors mt-1"
-            >
-              Change item
-            </button>
+            </span>
+            <ChevronDown size={14} className="text-[#64748b] shrink-0" />
           </div>
+          <span className="inline-block mt-1.5 rounded bg-[#eef2ff] px-2 py-0.5 text-[11px] font-medium text-[#6366f1]">
+            SKU: {selectedItem.sku || "N/A"}
+          </span>
         </div>
       ) : (
         <div className="relative w-full overflow-visible m-0 p-0">
@@ -897,7 +869,7 @@ const ItemDropdown = ({ rowId, value, description, onDescriptionChange, onChange
             type="text"
             readOnly
             placeholder="Type or click to select an item."
-            className="w-full h-[36px] rounded-md border border-[#d7dcf5] bg-white text-sm text-[#1f2937] placeholder:text-[#9ca3af] focus:border-[#2563eb] focus:outline-none focus:ring-1 focus:ring-[#2563eb] transition-colors cursor-pointer px-[10px] py-[6px]"
+            className="w-full h-[40px] rounded-lg border border-[#d7dcf5] bg-white text-sm text-[#1f2937] placeholder:text-[#9ca3af] focus:border-[#2563eb] focus:outline-none focus:ring-1 focus:ring-[#2563eb] transition-colors cursor-pointer px-[10px] py-[6px]"
           />
         </div>
       )}
@@ -1300,6 +1272,13 @@ const NewBillForm = ({ billId, isEditMode = false }) => {
     };
     setTableRows([...tableRows, newRow]);
   };
+
+  // When an item is picked in the last row, add a fresh empty row below it
+  useEffect(() => {
+    const last = tableRows[tableRows.length - 1];
+    if (last && last.itemData) handleAddNewRow();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tableRows]);
 
   const handleDeleteRow = (rowId) => {
     if (tableRows.length > 1) {
@@ -1973,7 +1952,8 @@ const NewBillForm = ({ billId, isEditMode = false }) => {
       const billDateObj = parseDate(billDate);
 
       // Prepare items array
-      const items = tableRows.map(row => ({
+      // Skip the empty row that is auto-added at the end of the table
+      const items = tableRows.filter(row => row.itemData || (row.item && String(row.item).trim() !== "")).map(row => ({
         itemId: row.itemData?._id || null,
         itemName: row.itemData?.itemName || row.item || "",
         itemDescription: row.itemDescription || "",
@@ -2104,7 +2084,7 @@ const NewBillForm = ({ billId, isEditMode = false }) => {
           </div>
           <button
             onClick={() => navigate("/purchase/bills")}
-            className="flex items-center gap-1.5 text-sm text-[#64748b] hover:text-[#111827] border border-[#e2e8f0] hover:border-[#94a3b8] rounded-md px-3 py-1.5 transition-colors"
+            className="flex! items-center gap-1.5 text-sm! text-[#64748b] hover:text-[#111827] border! border-[#e2e8f0]! hover:border-[#94a3b8] rounded-md px-3 py-1.5 transition-colors"
           >
             <X size={14} />
             Close
@@ -2112,16 +2092,13 @@ const NewBillForm = ({ billId, isEditMode = false }) => {
         </div>
       </div>
 
-      <div className="p-4 md:p-6">
-        <div className="bg-white rounded-md border border-[#e2e8f0] shadow-sm">
-          <div className="p-6 space-y-6">
-            {/* Vendor and Bill Details */}
-            <div>
+      <div className="p-4 md:p-6 space-y-5">
+        <div className="bg-white rounded-2xl border border-[#e2e8f0] shadow-sm p-6 md:p-8">
               <div className="mb-4">
-                <span className="text-xs font-semibold tracking-widest text-[#7c3aed] uppercase">Vendor &amp; Bill Information</span>
+                <span className="text-sm font-semibold tracking-wide text-[#7c3aed] uppercase">Vendor &amp; Bill Information</span>
               </div>
-              <div className="grid gap-6 md:grid-cols-4">
-                <div className="space-y-2 md:col-span-2">
+              <div className="grid gap-x-6 gap-y-5 md:grid-cols-3">
+                <div className="space-y-2">
                   <Label required>Vendor Name</Label>
                   <div className="flex w-full">
                     <VendorDropdown
@@ -2190,14 +2167,72 @@ const NewBillForm = ({ billId, isEditMode = false }) => {
                 </div>
 
                 <div className="space-y-2">
-                  <Label required>Bill#</Label>
+                  <Label required>Bill Number</Label>
                   <Input
                     value={billNumber}
                     onChange={(e) => setBillNumber(e.target.value)}
                   />
                 </div>
-              </div>
+                <div className="space-y-2">
+                  <Label>Order Number</Label>
+                  <Input
+                    value={orderNumber}
+                    onChange={(e) => setOrderNumber(e.target.value)}
+                  />
+                </div>
+                
+                <div className="space-y-2">
+                  <Label>Due Date</Label>
+                  <div className="relative">
+                    <Input
+                      type="text"
+                      value={dueDate}
+                      onChange={(e) => setDueDate(e.target.value)}
+                      placeholder="dd/MM/yyyy"
+                      className="pr-10"
+                      onClick={() => {
+                        if (dueDateInputRef.current) {
+                          if (dueDateInputRef.current.showPicker) {
+                            dueDateInputRef.current.showPicker();
+                          } else {
+                            dueDateInputRef.current.click();
+                          }
+                        }
+                      }}
+                    />
+                    <input
+                      ref={dueDateInputRef}
+                      type="date"
+                      value={convertToDateInputFormat(dueDate)}
+                      onChange={(e) => {
+                        if (e.target.value) {
+                          setDueDate(convertFromDateInputFormat(e.target.value));
+                        }
+                      }}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 opacity-0 cursor-pointer z-10"
+                      style={{ cursor: "pointer" }}
+                      title="Select date"
+                    />
+                    <div
+                      className="absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer z-10"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (dueDateInputRef.current) {
+                          if (dueDateInputRef.current.showPicker) {
+                            dueDateInputRef.current.showPicker();
+                          } else {
+                            dueDateInputRef.current.click();
+                          }
+                        }
+                      }}
+                      title="Open calendar"
+                    >
+                      <Calendar className="w-4 h-4 text-[#64748b] hover:text-[#2563eb] transition-colors" />
+                    </div>
+                  </div>
+                </div>
 
+              </div>
               {/* Vendor Details Section - Show when vendor is selected */}
               {selectedVendor && (
                 <div className="mt-6 space-y-4 border border-[#e2e8f0] bg-gradient-to-br from-[#fafbff] to-[#f8fafc] rounded-xl p-6">
@@ -2268,144 +2303,18 @@ const NewBillForm = ({ billId, isEditMode = false }) => {
                   </div>
                 </div>
               )}
+        </div>
 
-              <div className="grid gap-6 md:grid-cols-4 mt-6">
-                <div className="space-y-2">
-                  <Label>Order Number</Label>
-                  <Input
-                    value={orderNumber}
-                    onChange={(e) => setOrderNumber(e.target.value)}
-                  />
-                </div>
-                
-                <div className="space-y-2">
-                  <Label>Due Date</Label>
-                  <div className="relative">
-                    <Input
-                      type="text"
-                      value={dueDate}
-                      onChange={(e) => setDueDate(e.target.value)}
-                      placeholder="dd/MM/yyyy"
-                      className="pr-10"
-                      onClick={() => {
-                        if (dueDateInputRef.current) {
-                          if (dueDateInputRef.current.showPicker) {
-                            dueDateInputRef.current.showPicker();
-                          } else {
-                            dueDateInputRef.current.click();
-                          }
-                        }
-                      }}
-                    />
-                    <input
-                      ref={dueDateInputRef}
-                      type="date"
-                      value={convertToDateInputFormat(dueDate)}
-                      onChange={(e) => {
-                        if (e.target.value) {
-                          setDueDate(convertFromDateInputFormat(e.target.value));
-                        }
-                      }}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 opacity-0 cursor-pointer z-10"
-                      style={{ cursor: "pointer" }}
-                      title="Select date"
-                    />
-                    <div
-                      className="absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer z-10"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (dueDateInputRef.current) {
-                          if (dueDateInputRef.current.showPicker) {
-                            dueDateInputRef.current.showPicker();
-                          } else {
-                            dueDateInputRef.current.click();
-                          }
-                        }
-                      }}
-                      title="Open calendar"
-                    >
-                      <Calendar className="w-4 h-4 text-[#64748b] hover:text-[#2563eb] transition-colors" />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <Label required>Source of Supply</Label>
-                  <Select value={sourceOfSupply} onChange={(e) => setSourceOfSupply(e.target.value)}>
-                    <option value="">Select Source of Supply</option>
-                    <option value="[DL] - Delhi">[DL] - Delhi</option>
-                    <option value="[KL] - Kerala">[KL] - Kerala</option>
-                    <option value="[MH] - Maharashtra">[MH] - Maharashtra</option>
-                    <option value="[TN] - Tamil Nadu">[TN] - Tamil Nadu</option>
-                    <option value="[KA] - Karnataka">[KA] - Karnataka</option>
-                    <option value="[GJ] - Gujarat">[GJ] - Gujarat</option>
-                    <option value="[RJ] - Rajasthan">[RJ] - Rajasthan</option>
-                    <option value="[UP] - Uttar Pradesh">[UP] - Uttar Pradesh</option>
-                    <option value="[WB] - West Bengal">[WB] - West Bengal</option>
-                    <option value="[AP] - Andhra Pradesh">[AP] - Andhra Pradesh</option>
-                    <option value="[TS] - Telangana">[TS] - Telangana</option>
-                    <option value="[MP] - Madhya Pradesh">[MP] - Madhya Pradesh</option>
-                    <option value="[PB] - Punjab">[PB] - Punjab</option>
-                    <option value="[HR] - Haryana">[HR] - Haryana</option>
-                    <option value="[BR] - Bihar">[BR] - Bihar</option>
-                    <option value="[OR] - Odisha">[OR] - Odisha</option>
-                    <option value="[AS] - Assam">[AS] - Assam</option>
-                    <option value="[JH] - Jharkhand">[JH] - Jharkhand</option>
-                    <option value="[CT] - Chhattisgarh">[CT] - Chhattisgarh</option>
-                    <option value="[UT] - Uttarakhand">[UT] - Uttarakhand</option>
-                    <option value="[HP] - Himachal Pradesh">[HP] - Himachal Pradesh</option>
-                    <option value="[TR] - Tripura">[TR] - Tripura</option>
-                    <option value="[MN] - Manipur">[MN] - Manipur</option>
-                    <option value="[ML] - Meghalaya">[ML] - Meghalaya</option>
-                    <option value="[NL] - Nagaland">[NL] - Nagaland</option>
-                    <option value="[GA] - Goa">[GA] - Goa</option>
-                    <option value="[AR] - Arunachal Pradesh">[AR] - Arunachal Pradesh</option>
-                    <option value="[MZ] - Mizoram">[MZ] - Mizoram</option>
-                    <option value="[SK] - Sikkim">[SK] - Sikkim</option>
-                    <option value="[AN] - Andaman and Nicobar Islands">[AN] - Andaman and Nicobar Islands</option>
-                    <option value="[CH] - Chandigarh">[CH] - Chandigarh</option>
-                    <option value="[DN] - Dadra and Nagar Haveli">[DN] - Dadra and Nagar Haveli</option>
-                    <option value="[DD] - Daman and Diu">[DD] - Daman and Diu</option>
-                    <option value="[LD] - Lakshadweep">[LD] - Lakshadweep</option>
-                    <option value="[PY] - Puducherry">[PY] - Puducherry</option>
-                  </Select>
-                </div>
-                <div className="space-y-2">
-                  <Label required>Destination of Supply</Label>
-                  <div className="w-full rounded-md border border-[#d7dcf5] bg-[#f9fafb] px-3 py-2.5 text-sm text-[#1f2937]">
-                    [KL] - Kerala
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid gap-6 md:grid-cols-4 mt-6">
-                <div className="space-y-2">
-                  <Label>Branch</Label>
-                  <div className="w-full rounded-md border border-[#d7dcf5] bg-[#f9fafb] px-3 py-2.5 text-sm text-[#1f2937]">
-                    Warehouse
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Item Table Configuration */}
-
-            {/* Item Table */}
-            <div className="border-t border-[#e2e8f0] pt-8">
-              <div className="flex items-center justify-between mb-6">
-                <div className="flex items-center gap-3">
-                  <h2 className="text-base font-semibold text-[#111827]">Item Details</h2>
-                </div>
-                <button className="text-sm font-semibold text-[#2563eb] hover:text-[#1d4ed8] hover:underline transition-colors">
-                  Bulk Actions
-                </button>
-              </div>
-              <div className="overflow-x-auto rounded-md border border-[#e2e8f0] shadow-sm">
+        <div className="bg-white rounded-2xl border border-[#e2e8f0] shadow-sm overflow-hidden">
+              <div className="overflow-x-auto">
                 <table className="min-w-full divide-y divide-[#e2e8f0]">
                   <thead className="bg-[#1e1e1e]">
                     <tr>
                       <th className="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wider text-white w-[240px]">
                         ITEM DETAILS
+                      </th>
+                      <th className="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wider text-white w-[120px]">
+                        HSN CODE
                       </th>
                       <th className="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wider text-white w-[80px]">
                         SIZE
@@ -2429,8 +2338,8 @@ const NewBillForm = ({ billId, isEditMode = false }) => {
                     {tableRows.map((row) => (
                       <tr key={row.id} className="overflow-visible hover:bg-[#fafbff] transition-colors">
                         <td className="px-3 py-3 relative overflow-visible align-top">
-                          <div className="flex items-center gap-3">
-                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#eef2ff] to-[#e0e7ff] border border-[#d7dcf5]">
+                          <div className="flex items-start gap-3">
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#eef2ff] to-[#e0e7ff] border border-[#d7dcf5]">
                               <ImageIcon size={18} className="text-[#6366f1]" />
                             </div>
                             <ItemDropdown
@@ -2443,6 +2352,14 @@ const NewBillForm = ({ billId, isEditMode = false }) => {
                               warehouse={warehouse}
                             />
                           </div>
+                        </td>
+                        <td className="px-3 py-3 align-top">
+                          <Input
+                            readOnly
+                            placeholder="HSN Code"
+                            value={row.itemData?.hsnCode || ""}
+                            className="text-sm table-input bg-[#f8fafc] cursor-default"
+                          />
                         </td>
                         <td className="px-3 py-3 relative overflow-visible align-top">
                           <Input
@@ -2488,10 +2405,10 @@ const NewBillForm = ({ billId, isEditMode = false }) => {
                           <button
                             type="button"
                             onClick={() => handleDeleteRow(row.id)}
-                            className="inline-flex items-center justify-center w-8 h-8 text-lg font-bold text-[#ef4444] hover:text-white hover:bg-[#ef4444] border border-[#ef4444] rounded-lg transition-all duration-200 hover:shadow-md"
+                            className="inline-flex! items-center justify-center w-8 h-8 text-[#ef4444] hover:text-white hover:bg-[#ef4444] border! border-[#fecaca]! rounded-md transition-all duration-200"
                             title="Remove item"
                           >
-                            ×
+                            <Trash2 size={14} />
                           </button>
                         </td>
                       </tr>
@@ -2499,29 +2416,29 @@ const NewBillForm = ({ billId, isEditMode = false }) => {
                   </tbody>
                 </table>
               </div>
-              <div className="mt-6 flex items-center gap-4 flex-wrap">
+              <div className="px-4 py-4 flex items-center gap-3 flex-wrap border-t border-[#e2e8f0]">
                 <button
                   onClick={handleAddNewRow}
-                  className="inline-flex items-center gap-2 rounded-lg border-2 border-dashed border-[#d7dcf5] bg-white px-6 py-3 text-sm font-semibold text-[#475569] hover:bg-[#fafbff] hover:border-[#6366f1] hover:text-[#6366f1] transition-all"
+                  className="inline-flex! items-center gap-2 rounded-lg border! border-[#e2e8f0]! bg-[#f8fafc] px-5 py-2.5 text-sm! font-semibold text-[#475569] hover:bg-[#fafbff] hover:border-[#6366f1] hover:text-[#6366f1] transition-all"
                 >
-                  <Plus size={20} />
-                  Add New Row
+                  <Plus size={14} />
+                  Add Row
                 </button>
                 <button
                   onClick={() => {
                     setShowBulkAddModal(true);
                     fetchBulkItems();
                   }}
-                  className="inline-flex items-center gap-2 rounded-lg border border-[#6366f1] bg-gradient-to-r from-[#6366f1] to-[#8b5cf6] px-6 py-3 text-sm font-semibold text-white hover:from-[#4f46e5] hover:to-[#7c3aed] transition-all shadow-md hover:shadow-lg"
+                  className="inline-flex! items-center gap-2 rounded-lg border! border-[#e2e8f0]! bg-[#f8fafc] px-5 py-2.5 text-sm! font-semibold text-[#475569] hover:border-[#6366f1] hover:text-[#6366f1] transition-all"
                 >
-                  <Plus size={20} />
-                  Bulk Add Items
+                  <Plus size={14} />
+                  Add Bulk Items
                 </button>
               </div>
-            </div>
+        </div>
 
             {/* Summary and Attachments Section */}
-            <div className="grid gap-8 md:grid-cols-[1fr_420px] border-t border-[#e2e8f0] pt-8">
+            <div className="grid gap-6 md:grid-cols-[1fr_420px] items-start">
               {/* Left: Attachments */}
               <div className="space-y-6">
                 <div className="space-y-3">
@@ -2546,56 +2463,56 @@ const NewBillForm = ({ billId, isEditMode = false }) => {
               </div>
 
               {/* Right: Summary */}
-              <div className="space-y-4 bg-gradient-to-br from-[#fafbff] to-[#f8fafc] rounded-2xl border border-[#e2e8f0] p-6 shadow-md">
-                <div className="flex items-center gap-2 mb-4 pb-4 border-b border-[#e2e8f0]">
-                  <div className="h-1.5 w-1.5 rounded-full bg-[#6366f1]"></div>
-                  <h3 className="text-base font-bold text-[#111827]">Bill Summary</h3>
-                </div>
-                
-                {/* Sub Total */}
-                <div className="flex items-center justify-between text-base font-semibold text-[#111827] pb-4 border-b border-[#e2e8f0]">
-                  <span>Sub Total</span>
-                  <span className="text-[#6366f1]">₹{totals.subTotal}</span>
+              <div className="space-y-6 bg-white rounded-2xl border border-[#e2e8f0] p-6 md:p-8 shadow-sm">
+                <div>
+                  <span className="block text-sm font-semibold tracking-wide text-[#7c3aed] uppercase">Bill Summary</span>
+                  <div className="flex items-center justify-between mt-1 text-lg font-semibold text-[#111827]">
+                    <span>Sub Total</span>
+                    <span>₹ {totals.subTotal}</span>
+                  </div>
                 </div>
 
-                {/* Discount Section */}
-                <div className="space-y-3 mb-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-medium text-[#111827]">Discount</span>
-                    <div className="flex items-center gap-2">
-                      <Input 
-                        className="w-20 text-sm text-right" 
-                        value={discount.value}
-                        onChange={(e) => setDiscount({ ...discount, value: e.target.value })}
-                      />
-                      <Select 
-                        className="w-16 text-sm"
-                        value={discount.type}
-                        onChange={(e) => setDiscount({ ...discount, type: e.target.value })}
-                      >
-                        <option>%</option>
-                        <option>₹</option>
-                      </Select>
+                {/* Discount */}
+                <div>
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="text-base text-[#111827]">Discount</span>
+                    <div className="flex items-center gap-6">
+                      <div className="flex h-12 rounded-xl border border-[#e2e8f0] overflow-hidden bg-white">
+                        <input
+                          value={discount.value}
+                          onChange={(e) => setDiscount({ ...discount, value: e.target.value })}
+                          className="w-28 px-4 text-sm text-right text-[#1f2937] focus:outline-none"
+                        />
+                        {["%", "₹"].map((t) => (
+                          <button
+                            key={t}
+                            type="button"
+                            onClick={() => setDiscount({ ...discount, type: t })}
+                            className={`w-12! h-full! border-0! text-sm! font-semibold transition-colors ${discount.type === t ? "bg-[#6366f1] text-white" : "bg-white text-[#475569] hover:bg-[#f8fafc]"}`}
+                          >
+                            {t}
+                          </button>
+                        ))}
+                      </div>
+                      <span className="text-base text-[#ef4444] min-w-[70px] text-right">₹ {totals.discountAmount}</span>
                     </div>
-                    <span className="text-sm text-[#64748b] w-20 text-right">{totals.discountAmount}</span>
                   </div>
-                  <div className="flex items-center justify-end">
-                    <button
-                      type="button"
-                      onClick={() => setApplyDiscountAfterTax(!applyDiscountAfterTax)}
-                      className={`text-xs ${applyDiscountAfterTax ? 'text-[#2563eb] font-medium' : 'text-[#64748b]'} hover:text-[#2563eb] transition-colors`}
-                    >
-                      Apply after tax
-                    </button>
+                  <div className="flex justify-end mt-3">
+                    <label className="flex items-center gap-2 text-sm text-[#64748b] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={applyDiscountAfterTax}
+                        onChange={() => setApplyDiscountAfterTax(!applyDiscountAfterTax)}
+                        className="w-4 h-4 accent-[#6366f1]"
+                      />
+                      Apply discount after tax
+                    </label>
                   </div>
                 </div>
-
-                {/* Divider */}
-                <div className="border-t border-[#eef2ff] my-4"></div>
 
                 {/* Tax Details - CGST & SGST (Separated by rate) */}
                 {totals.taxBreakdown && totals.taxBreakdown.length > 0 && (
-                  <div className="space-y-2 mb-4">
+                  <div className="space-y-2">
                     {totals.taxBreakdown.map((tax, idx) => {
                       const taxType = tax.type;
                       const taxRate = tax.rate;
@@ -2618,129 +2535,97 @@ const NewBillForm = ({ billId, isEditMode = false }) => {
                   </div>
                 )}
 
+
                 {/* Total Tax Amount */}
-                <div className="flex items-center justify-between mb-4">
-                  <span className="text-sm font-medium text-[#111827]">Total Tax Amount</span>
-                  <div className="flex items-center gap-2">
-                    <Input 
-                      className="w-24 text-sm text-right" 
-                      value={totalTaxAmount || (totals.calculatedTotalTax > 0 ? totals.calculatedTotalTax : "")}
-                      onChange={(e) => setTotalTaxAmount(e.target.value)}
-                    />
-                    <span className="text-xs text-[#64748b]">INR</span>
-                    <button
-                      type="button"
-                      className="text-[#2563eb] hover:text-[#1d4ed8] transition-colors"
-                      title="Edit tax amount"
-                    >
-                      <Pencil size={14} />
-                    </button>
+                <div className="flex items-center justify-between gap-4">
+                  <span className="text-base text-[#111827] leading-snug">Total<br />Tax Amount</span>
+                  <div className="flex items-center gap-3 flex-1 max-w-[300px]">
+                    <div className="relative flex-1">
+                      <input
+                        value={totalTaxAmount || (totals.calculatedTotalTax > 0 ? totals.calculatedTotalTax : "")}
+                        onChange={(e) => setTotalTaxAmount(e.target.value)}
+                        className="w-full h-12 rounded-xl border border-[#e2e8f0] bg-white px-4 text-sm text-[#1f2937] text-right placeholder:text-[#9ca3af] focus:border-[#6366f1] focus:outline-none focus:ring-2 focus:ring-[#6366f1]/20 transition-all pr-14"
+                      />
+                      <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs text-[#94a3b8] pointer-events-none">INR</span>
+                    </div>
+                    <span className="grid place-items-center w-12 h-12 shrink-0 rounded-xl border border-[#c7d2fe] bg-[#eef2ff] text-[#6366f1]" title="Edit tax amount">
+                      <Pencil size={16} />
+                    </span>
                   </div>
                 </div>
 
-                {/* Divider */}
-                <div className="border-t border-[#eef2ff] my-4"></div>
-
-                {/* TDS/TCS Section */}
-                <div className="space-y-3 mb-4">
-                  <div className="flex flex-col gap-3">
-                    <div className="flex items-center gap-4">
-                      <label className="flex items-center gap-2 cursor-pointer">
+                {/* TDS / TCS */}
+                <div className="space-y-4">
+                  <div className="flex items-center gap-8">
+                    {["TDS", "TCS"].map((t) => (
+                      <label key={t} className="flex items-center gap-2.5 cursor-pointer">
                         <input
                           type="radio"
                           name="tdsTcsType"
-                          value="TDS"
-                          checked={tdsTcsType === "TDS"}
+                          value={t}
+                          checked={tdsTcsType === t}
                           onChange={(e) => {
                             setTdsTcsType(e.target.value);
                             setTdsTcsTax(""); // Reset tax selection when switching type
                           }}
-                          className="text-[#2563eb] focus:ring-[#2563eb]"
+                          className="w-5 h-5 accent-[#6366f1]"
                         />
-                        <span className="text-sm text-[#111827]">TDS</span>
+                        <span className="text-base text-[#111827]">{t}</span>
                       </label>
-                      <label className="flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="radio"
-                          name="tdsTcsType"
-                          value="TCS"
-                          checked={tdsTcsType === "TCS"}
-                          onChange={(e) => {
-                            setTdsTcsType(e.target.value);
-                            setTdsTcsTax(""); // Reset tax selection when switching type
-                          }}
-                          className="text-[#2563eb] focus:ring-[#2563eb]"
-                        />
-                        <span className="text-sm text-[#111827]">TCS</span>
-                      </label>
-                    </div>
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex-1 min-w-0">
-                        <TaxDropdown
-                          rowId="tds-tcs"
-                          value={tdsTcsTax}
-                          onChange={setTdsTcsTax}
-                          taxOptions={tdsTcsType === "TDS" ? tdsOptions : taxOptions}
-                          nonTaxableOptions={tdsTcsType === "TDS" ? [] : nonTaxableOptions}
-                          onNewTax={() => setShowNewTaxModal(true)}
-                        />
-                      </div>
-                      <span className="text-sm text-[#64748b] whitespace-nowrap">- {totals.tdsTcsAmount}</span>
-                    </div>
+                    ))}
                   </div>
+                  <TaxDropdown
+                    rowId="tds-tcs"
+                    value={tdsTcsTax}
+                    onChange={setTdsTcsTax}
+                    taxOptions={tdsTcsType === "TDS" ? tdsOptions : taxOptions}
+                    nonTaxableOptions={tdsTcsType === "TDS" ? [] : nonTaxableOptions}
+                    onNewTax={() => setShowNewTaxModal(true)}
+                  />
+                  {Number(totals.tdsTcsAmount) > 0 && (
+                    <div className="flex justify-end text-sm text-[#64748b]">- ₹ {totals.tdsTcsAmount}</div>
+                  )}
                 </div>
 
                 {/* Adjustment */}
-                <div className="flex items-center justify-between gap-2 mb-4">
-                  <span className="text-sm font-medium text-[#111827]">Adjustment</span>
-                  <div className="flex items-center gap-2">
-                    <Input 
-                      className="w-24 text-sm text-right border-dashed" 
+                <div className="flex items-center justify-between gap-4">
+                  <span className="text-base text-[#111827]">Adjustment</span>
+                  <div className="flex items-center gap-6">
+                    <input
                       value={adjustment}
                       onChange={(e) => setAdjustment(e.target.value)}
                       placeholder="0.00"
+                      className="w-40 h-12 rounded-xl border border-[#e2e8f0] bg-white px-4 text-sm text-[#1f2937] text-right placeholder:text-[#9ca3af] focus:border-[#6366f1] focus:outline-none focus:ring-2 focus:ring-[#6366f1]/20 transition-all"
                     />
-                    <span className="text-sm text-[#64748b] w-20 text-right">{totals.adjustmentAmount}</span>
+                    <span className="text-base text-[#64748b] min-w-[70px] text-right">{totals.adjustmentAmount}</span>
                   </div>
                 </div>
 
-                {/* Divider */}
-                <div className="border-t border-[#eef2ff] my-4"></div>
-
                 {/* Total */}
-                <div className="flex items-center justify-between text-base font-semibold text-[#111827]">
-                  <span>Total (₹)</span>
-                  <span>{totals.finalTotal}</span>
+                <div className="flex items-center justify-between pt-6 border-t border-[#e2e8f0]">
+                  <span className="text-xl font-semibold text-[#111827]">Total</span>
+                  <span className="text-2xl font-bold text-[#111827]">₹ {totals.finalTotal}</span>
                 </div>
-              </div>
-            </div>
 
-            {/* Footer */}
-            <div className="flex items-center justify-end gap-4 border-t border-[#e2e8f0] pt-8 mt-8">
-              <button
+                <div className="flex items-center gap-4">
+                  <button
                 onClick={() => handleSaveBill("draft")}
                 disabled={saving}
-                className="rounded-lg border-2 border-[#d7dcf5] bg-white px-6 py-3 text-sm font-semibold text-[#475569] hover:bg-[#f8fafc] hover:border-[#6366f1] transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                className="flex-1 rounded-xl border! border-[#e2e8f0]! bg-[#f1f5f9] px-4 py-3.5 text-sm! font-semibold text-[#475569] hover:bg-[#f8fafc] hover:border-[#6366f1] transition-all disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {saving ? "Saving..." : "Save as Draft"}
               </button>
               <button
                 onClick={() => handleSaveBill("completed")}
                 disabled={saving}
-                className="rounded-lg bg-gradient-to-r from-[#6366f1] to-[#8b5cf6] px-8 py-3 text-sm font-bold text-white hover:from-[#4f46e5] hover:to-[#7c3aed] transition-all shadow-lg hover:shadow-xl disabled:opacity-50 disabled:cursor-not-allowed"
+                className="flex-1 rounded-xl py-3.5 bg-gradient-to-r from-[#6366f1] to-[#8b5cf6] px-4 py-3 text-sm! font-bold text-white hover:from-[#4f46e5] hover:to-[#7c3aed] transition-all shadow-lg hover:shadow-xl disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {saving ? "Saving..." : "Save & Complete"}
               </button>
-              <button 
-                type="button"
-                onClick={() => navigate("/purchase/bills")}
-                className="rounded-lg border-2 border-[#d7dcf5] bg-white px-6 py-3 text-sm font-semibold text-[#475569] hover:bg-[#f8fafc] hover:border-[#ef4444] hover:text-[#ef4444] transition-all"
-              >
-                Cancel
-              </button>
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
+
       </div>
 
       {/* New Tax Modal */}

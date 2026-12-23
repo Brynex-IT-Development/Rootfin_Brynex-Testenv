@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { Search, X, Plus, Trash2, AlertTriangle } from "lucide-react";
+import { Search, Plus, Trash2 } from "lucide-react";
 import Header from "../components/Header";
 import baseUrl from "../api/api";
 import { mapLocNameToWarehouse as mapWarehouse } from "../utils/warehouseMapping";
@@ -275,7 +275,7 @@ const InventoryAdjustments = () => {
     // Filter by status (client-side backup, though backend should handle this)
     if (filters.status !== "All") {
       const adjustmentStatus = (adjustment.status || "").toLowerCase();
-      const filterStatus = filters.status.toLowerCase();
+      const filterStatus = filters.status.toLowerCase().replace(/ /g, "_");
       if (adjustmentStatus !== filterStatus) {
         return false;
       }
@@ -422,67 +422,140 @@ const InventoryAdjustments = () => {
     setItemsToDelete([]);
   };
 
+  // Sharp-cornered dropdowns for the "Filter By" row
   const customSelectStyles = {
     control: (base, state) => ({
       ...base,
       minHeight: '40px',
       height: '40px',
-      border: state.isFocused ? '1px solid #9B48D7' : '1px solid #E5E7EB',
+      border: state.isFocused ? '1px solid #a855f7' : '1px solid #E5E5E5',
       borderRadius: '0px',
-      boxShadow: state.isFocused ? '0 0 0 2px rgba(155,72,215,0.15)' : 'none',
-      fontSize: '0.875rem',
+      boxShadow: state.isFocused ? '0 0 0 1px #a855f7' : 'none',
+      fontSize: '13px',
       backgroundColor: 'white',
       transition: 'all 0.15s ease',
       cursor: 'pointer',
-      '&:hover': { border: '1px solid #cbd5e1' }
+      '&:hover': { borderColor: state.isFocused ? '#a855f7' : '#cbd5e1' }
     }),
     valueContainer: base => ({ ...base, height: '40px', padding: '0 12px' }),
     input: base => ({ ...base, margin: '0px', padding: '0px' }),
-    indicatorSeparator: base => ({ ...base, display: 'none' }),
+    indicatorSeparator: base => ({ ...base, backgroundColor: '#E5E5E5', marginTop: '8px', marginBottom: '8px' }),
     dropdownIndicator: (base, state) => ({
       ...base,
-      padding: '0 12px',
+      padding: '0 10px',
+      color: '#525252',
       transition: 'transform 0.2s ease',
-      transform: state.selectProps.menuIsOpen ? 'rotate(180deg)' : 'rotate(0deg)',
-      color: '#6b7280'
+      transform: state.selectProps.menuIsOpen ? 'rotate(180deg)' : 'rotate(0deg)'
     }),
-    singleValue: base => ({
-      ...base,
-      color: '#1f2937'
-    }),
+    singleValue: base => ({ ...base, color: '#212121' }),
     menu: base => ({
       ...base,
       zIndex: 9999,
+      minWidth: '170px',
       borderRadius: '0px',
+      border: '1px solid #E5E5E5',
       boxShadow: '0 10px 25px -5px rgba(0,0,0,0.1), 0 8px 10px -6px rgba(0,0,0,0.1)',
       marginTop: '2px',
       backgroundColor: 'white',
       overflow: 'hidden'
     }),
+    menuList: base => ({ ...base, padding: 0 }),
     option: (base, state) => ({
       ...base,
-      fontSize: '0.875rem',
+      fontSize: '13px',
       cursor: 'pointer',
-      backgroundColor: state.isSelected ? '#9B48D7' : state.isFocused ? '#f5f3ff' : 'white',
-      color: state.isSelected ? 'white' : '#1f2937',
-      padding: '10px 12px',
-      '&:active': { backgroundColor: '#9B48D7', color: 'white' }
+      backgroundColor: state.isSelected ? '#a855f7' : state.isFocused ? '#FAF5FF' : 'white',
+      color: state.isSelected ? 'white' : '#212121',
+      padding: '9px 12px',
+      '&:active': { backgroundColor: '#a855f7', color: 'white' }
     })
   };
 
+  // Shows "Type : All" in the closed dropdown, plain values in the list
+  const renderFilterOptionLabel = (prefix) => (option, { context }) => {
+    if (context === "value") {
+      return (
+        <span className="inline-flex items-center gap-1 text-[13px]">
+          <span className="text-[#8A8A8A] font-normal">{prefix} :</span>
+          <span className="text-[#1B1B1B] font-medium">{option.value}</span>
+        </span>
+      );
+    }
+    return <span>{option.value}</span>;
+  };
+
+  const closeDeleteModal = deleteStep === 1 ? handleCancelDelete : () => setDeleteStep(1);
+
   return (
-    <>
+    <div className="min-h-screen bg-[#FAFAFA] text-[#212121]">
       <Header title="Inventory Adjustments" />
-      <div className={`transition-all duration-300 min-h-screen bg-[#F9FAFB] flex flex-col ${isSidebarOpen ? 'lg:ml-64 ml-0' : 'ml-0'}`}>
-        
-        {/* ── Top Header Bar ── */}
-        <div className="px-6 pt-5 pb-4 border-b border-[#E5E7EB] bg-white">
-          <div className="flex flex-wrap items-center justify-end gap-4">
+      <div className={`transition-all duration-300 ${isSidebarOpen ? 'lg:ml-64 ml-0' : 'ml-0'}`}>
+        {/* Page title */}
+        <div className="bg-white px-6 md:px-8 py-4 border-b border-[#E5E5E5] flex items-center justify-between">
+          <h1 className="text-[18px] font-semibold text-[#212121]">Inventory Adjustments</h1>
+        </div>
+
+        <div className="p-5 md:p-6">
+          {/* ── Row 1: Filter By dropdowns + actions ── */}
+          <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-[13px] font-medium text-[#212121] whitespace-nowrap">
+                Filter By :
+              </span>
+
+              <div className="min-w-[140px]">
+                <Select
+                  value={{ value: filters.type, label: filters.type }}
+                  onChange={(opt) => setFilters({ ...filters, type: opt.value })}
+                  options={[
+                    { value: "All", label: "All" },
+                    { value: "Quantity", label: "Quantity" },
+                    { value: "Value", label: "Value" }
+                  ]}
+                  formatOptionLabel={renderFilterOptionLabel("Type")}
+                  styles={customSelectStyles}
+                  isSearchable={false}
+                />
+              </div>
+
+              <div className="min-w-[215px]">
+                <Select
+                  value={{ value: filters.status, label: filters.status }}
+                  onChange={(opt) => setFilters({ ...filters, status: opt.value })}
+                  options={[
+                    { value: "All", label: "All" },
+                    { value: "Draft", label: "Draft" },
+                    { value: "Pending Approval", label: "Pending Approval" },
+                    { value: "Adjusted", label: "Adjusted" }
+                  ]}
+                  formatOptionLabel={renderFilterOptionLabel("Status")}
+                  styles={customSelectStyles}
+                  isSearchable={false}
+                />
+              </div>
+
+              <div className="min-w-[165px]">
+                <Select
+                  value={{ value: filters.period, label: filters.period }}
+                  onChange={(opt) => setFilters({ ...filters, period: opt.value })}
+                  options={[
+                    { value: "All", label: "All" },
+                    { value: "This Month", label: "This Month" },
+                    { value: "Last Month", label: "Last Month" },
+                    { value: "This Year", label: "This Year" }
+                  ]}
+                  formatOptionLabel={renderFilterOptionLabel("Period")}
+                  styles={customSelectStyles}
+                  isSearchable={false}
+                />
+              </div>
+            </div>
+
             <div className="flex items-center gap-2.5">
               {selectedAdjustments.size > 0 && (
                 <button
                   onClick={handleDeleteClick}
-                  className="inline-flex h-9 items-center gap-2 rounded-none border border-[#dc2626] bg-[#fef2f2] hover:bg-[#fee2e2] px-3.5 text-xs font-semibold text-[#dc2626] shadow-sm transition-colors cursor-pointer"
+                  className="inline-flex! h-[40px] items-center gap-2 rounded-none border! border-[#FECACA]! bg-[#FEF2F2] hover:bg-[#FEE2E2] px-4 text-[13px]! font-semibold text-[#DC2626] transition-colors cursor-pointer"
                 >
                   <Trash2 size={14} />
                   <span>Delete ({selectedAdjustments.size})</span>
@@ -490,117 +563,81 @@ const InventoryAdjustments = () => {
               )}
               <Link
                 to="/inventory/adjustments/new"
-                className="inline-flex h-9 items-center gap-1.5 rounded-none bg-[#8B5CF6] hover:bg-[#7C3AED] px-4 text-xs font-bold uppercase tracking-wider text-white shadow-sm transition-colors cursor-pointer"
+                className="inline-flex h-[40px] items-center gap-2 rounded-none bg-[#a855f7] hover:bg-[#9333ea] px-5 text-[13px] font-medium text-white transition-colors"
               >
                 <Plus size={15} className="text-white" />
                 <span>New Adjustment</span>
               </Link>
             </div>
           </div>
-        </div>
 
-        {/* ── Controls Row: Search, Filters, Badges ── */}
-        <div className="px-6 pt-4 pb-2">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            {/* Search Box & Filters */}
-            <div className="flex items-center gap-2.5 flex-1 max-w-2xl">
-              <div className="relative flex-1">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                  <Search size={14} className="text-[#9CA3AF]" />
-                </div>
-                <input
-                  type="text"
-                  placeholder="Search by reference number, reason, description, or warehouse..."
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  className="w-full h-9 pl-9 pr-3 rounded-none border border-[#E5E7EB] bg-white text-xs text-[#111827] placeholder:text-[#9CA3AF] focus:border-[#8B5CF6] focus:outline-none transition-colors"
-                />
-              </div>
-
-              <Select
-                value={{ value: filters.type, label: filters.type === 'All' ? 'Type: All' : filters.type }}
-                onChange={(opt) => setFilters({ ...filters, type: opt.value })}
-                options={[
-                  { value: "All", label: "Type: All" },
-                  { value: "Quantity", label: "Quantity" },
-                  { value: "Value", label: "Value" }
-                ]}
-                styles={customSelectStyles}
-                isSearchable={false}
-              />
-              <Select
-                value={{ value: filters.status, label: filters.status === 'All' ? 'Status: All' : filters.status }}
-                onChange={(opt) => setFilters({ ...filters, status: opt.value })}
-                options={[
-                  { value: "All", label: "Status: All" },
-                  { value: "Draft", label: "Draft" },
-                  { value: "Pending Approval", label: "Pending Approval" },
-                  { value: "Adjusted", label: "Adjusted" }
-                ]}
-                styles={customSelectStyles}
-                isSearchable={false}
-              />
-              <Select
-                value={{ value: filters.period, label: filters.period === 'All' ? 'Period: All' : filters.period }}
-                onChange={(opt) => setFilters({ ...filters, period: opt.value })}
-                options={[
-                  { value: "All", label: "Period: All" },
-                  { value: "This Month", label: "This Month" },
-                  { value: "Last Month", label: "Last Month" },
-                  { value: "This Year", label: "This Year" }
-                ]}
-                styles={customSelectStyles}
-                isSearchable={false}
+          {/* ── Row 2: Search + count ── */}
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <div className="relative w-full sm:w-[360px]">
+              <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#525252] pointer-events-none" />
+              <input
+                type="text"
+                placeholder="Search by reference number, reason, description or warehouse"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="w-full h-[42px] pl-10 pr-3.5 rounded-none border border-[#E5E5E5] bg-white text-[13px] font-medium text-[#212121] placeholder:text-[#A3A3A3] placeholder:font-normal focus:outline-none focus:border-[#a855f7] focus:ring-1 focus:ring-[#a855f7] transition-colors"
               />
             </div>
 
-            {/* Badges / Metrics */}
-            <div className="flex items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-none bg-[#F5F3FF] border border-[#DDD6FE] px-3 py-1 text-xs font-bold text-[#7C3AED]">
-                Total: {filteredAdjustments.length} {filteredAdjustments.length === 1 ? 'Adjustment' : 'Adjustments'}
-              </span>
-            </div>
+            <span className="inline-flex items-center rounded-none bg-[#F3E8FF] px-3.5 py-1.5 text-[12px] font-semibold text-[#9333ea]">
+              {filteredAdjustments.length} {filteredAdjustments.length === 1 ? "Adjustment" : "Adjustments"}
+            </span>
           </div>
-        </div>
 
-        {/* ── Main Table Card ── */}
-        <div className="px-6 pb-8 pt-2">
-          <section className="rounded-none border border-[#E5E7EB] bg-white shadow-sm overflow-hidden">
+          {/* ── Table ── */}
+          <section className="rounded-none border border-[#E5E5E5] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.02)] overflow-hidden">
             <div className="overflow-x-auto">
               {loading ? (
-                <div className="px-8 py-16 text-center flex flex-col items-center justify-center">
-                  <div className="inline-block animate-spin h-6 w-6 border-2 border-[#8B5CF6] border-t-transparent mb-2" />
-                  <p className="text-xs font-medium text-[#6B7280]">Loading adjustments...</p>
+                <div className="px-8 py-20 text-center flex flex-col items-center justify-center">
+                  <div className="inline-block animate-spin h-6 w-6 rounded-full border-2 border-[#a855f7] border-t-transparent mb-3" />
+                  <p className="text-[13px] font-medium text-[#7A7A7A]">Loading adjustments...</p>
                 </div>
               ) : filteredAdjustments.length === 0 ? (
-                <div className="px-8 py-16 text-center flex flex-col items-center justify-center">
-                  <div className="w-12 h-12 rounded-none bg-[#F5F3FF] border border-[#DDD6FE] flex items-center justify-center mb-3">
-                    <Search className="text-[#8B5CF6]" size={24} />
+                <div className="px-8 py-16 text-center flex flex-col items-center justify-center min-h-[290px]">
+                  {/* Empty state illustration */}
+                  <div className="mb-4 select-none">
+                    <svg width="160" height="116" viewBox="0 0 160 116" fill="none" xmlns="http://www.w3.org/2000/svg">
+                      <ellipse cx="82" cy="104" rx="58" ry="6" fill="#F3E8FF" />
+                      <rect x="64" y="16" width="56" height="78" fill="#FAF5FF" stroke="#C084FC" strokeWidth="2" />
+                      <rect x="78" y="10" width="28" height="12" fill="#9333EA" />
+                      <circle cx="92" cy="16" r="2" fill="#FFFFFF" />
+                      <rect x="76" y="38" width="32" height="36" fill="#FFFFFF" stroke="#D8B4FE" strokeWidth="1.5" />
+                      <circle cx="87" cy="52" r="1.8" fill="#a855f7" />
+                      <circle cx="97" cy="52" r="1.8" fill="#a855f7" />
+                      <path d="M87 62C89 59.5 95 59.5 97 62" stroke="#a855f7" strokeWidth="1.8" strokeLinecap="round" />
+                      <circle cx="107" cy="70" r="8" fill="#a855f7" />
+                      <path d="M104 67L110 73M110 67L104 73" stroke="#FFFFFF" strokeWidth="1.8" strokeLinecap="round" />
+                      <path d="M128 94V66" stroke="#C084FC" strokeWidth="2" strokeLinecap="round" />
+                      <ellipse cx="135" cy="74" rx="6" ry="3.5" transform="rotate(-30 135 74)" fill="#D8B4FE" />
+                      <ellipse cx="123" cy="80" rx="5.5" ry="3" transform="rotate(28 123 80)" fill="#E9D5FF" />
+                      <circle cx="52" cy="50" r="13" fill="#FFFFFF" stroke="#a855f7" strokeWidth="2.5" />
+                      <circle cx="52" cy="50" r="8" fill="#F3E8FF" />
+                      <path d="M43 60L33 72" stroke="#6B21A8" strokeWidth="3.5" strokeLinecap="round" />
+                      <circle cx="32" cy="34" r="3" fill="#E9D5FF" />
+                      <circle cx="134" cy="40" r="2.5" fill="#DDD6FE" />
+                      <circle cx="142" cy="52" r="4" fill="#F3E8FF" />
+                    </svg>
                   </div>
-                  <h3 className="text-sm font-bold text-[#111827] uppercase tracking-wide mb-1">
+                  <h3 className="text-[15px] font-semibold text-[#1B1B1B] mb-1">
                     {searchTerm ? "No adjustments found" : "No adjustments yet"}
                   </h3>
-                  <p className="text-xs text-[#6B7280] max-w-sm mb-4">
+                  <p className="text-[13px] text-[#7A7A7A] max-w-sm">
                     {searchTerm ? "Try adjusting your search or filters" : "Create your first inventory adjustment to get started"}
                   </p>
-                  {!searchTerm && (
-                    <Link
-                      to="/inventory/adjustments/new"
-                      className="inline-flex items-center gap-2 rounded-none bg-[#8B5CF6] hover:bg-[#7C3AED] px-4 py-2 text-xs font-bold uppercase tracking-wider text-white shadow-sm transition-colors cursor-pointer"
-                    >
-                      <Plus size={14} className="text-white" />
-                      Create Adjustment
-                    </Link>
-                  )}
                 </div>
               ) : (
                 <table className="min-w-full border-collapse">
                   <thead className="sticky top-0 z-10">
-                    <tr className="bg-[#1e1e1e] text-white text-xs uppercase tracking-wide font-bold">
-                      <th className="w-10 px-3 py-3 text-center border-r border-[#333333] whitespace-nowrap">
-                        <input 
-                          type="checkbox" 
-                          className="h-3.5 w-3.5 rounded-none border-gray-600 bg-[#2d2d2d] accent-[#8B5CF6] cursor-pointer" 
+                    <tr className="bg-[#1B1B1B] text-white text-[11px] uppercase tracking-wider font-semibold">
+                      <th className="w-11 px-3 py-3.5 text-center border-r border-[#2E2E2E] whitespace-nowrap">
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 rounded-none border-gray-500 accent-[#a855f7] cursor-pointer align-middle"
                           checked={filteredAdjustments.length > 0 && filteredAdjustments.every(adj => {
                             const id = adj.id || adj._id;
                             return id && selectedAdjustments.has(id);
@@ -608,43 +645,43 @@ const InventoryAdjustments = () => {
                           onChange={(e) => handleSelectAll(e.target.checked)}
                         />
                       </th>
-                      <th className="px-3 py-3 text-left border-r border-[#333333] whitespace-nowrap">Date</th>
-                      <th className="px-3 py-3 text-left border-r border-[#333333] whitespace-nowrap">Reference Number</th>
-                      <th className="px-3 py-3 text-left border-r border-[#333333] whitespace-nowrap">Reason</th>
-                      <th className="px-3 py-3 text-left border-r border-[#333333] whitespace-nowrap">Type</th>
-                      <th className="px-3 py-3 text-left border-r border-[#333333] whitespace-nowrap">Status</th>
-                      <th className="px-3 py-3 text-left border-r border-[#333333] whitespace-nowrap">Warehouse</th>
-                      <th className="px-3 py-3 text-left border-r border-[#333333] whitespace-nowrap">Created By</th>
-                      <th className="px-3 py-3 text-left border-r border-[#333333] whitespace-nowrap">Created Time</th>
-                      <th className="px-3 py-3 text-left whitespace-nowrap">Description</th>
+                      <th className="px-3.5 py-3.5 text-left border-r border-[#2E2E2E] whitespace-nowrap">Date</th>
+                      <th className="px-3.5 py-3.5 text-left border-r border-[#2E2E2E] whitespace-nowrap">Reference Number</th>
+                      <th className="px-3.5 py-3.5 text-left border-r border-[#2E2E2E] whitespace-nowrap">Reason</th>
+                      <th className="px-3.5 py-3.5 text-left border-r border-[#2E2E2E] whitespace-nowrap">Type</th>
+                      <th className="px-3.5 py-3.5 text-left border-r border-[#2E2E2E] whitespace-nowrap">Status</th>
+                      <th className="px-3.5 py-3.5 text-left border-r border-[#2E2E2E] whitespace-nowrap">Warehouse</th>
+                      <th className="px-3.5 py-3.5 text-left border-r border-[#2E2E2E] whitespace-nowrap">Created By</th>
+                      <th className="px-3.5 py-3.5 text-left border-r border-[#2E2E2E] whitespace-nowrap">Created Time</th>
+                      <th className="px-3.5 py-3.5 text-left whitespace-nowrap">Description</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#F3F4F6] text-xs text-[#1F2937]">
+                  <tbody className="divide-y divide-[#F0F0F0] text-[13px] text-[#212121]">
                     {filteredAdjustments.map((adjustment, index) => {
                       const adjustmentId = adjustment.id || adjustment._id;
                       if (!adjustmentId) return null;
                       return (
                         <tr
                           key={adjustmentId}
-                          className={`${index % 2 === 0 ? "bg-white" : "bg-[#F9FAFB]/40"} hover:bg-purple-50/25 transition-colors cursor-pointer group`}
+                          className={`${index % 2 === 0 ? "bg-white" : "bg-[#FAFAFA]/60"} hover:bg-[#F3E8FF]/40 transition-colors cursor-pointer group`}
                           onClick={() => handleAdjustmentClick(adjustment)}
                         >
-                          <td className="px-3 py-2.5 text-center border-r border-[#E5E7EB]" onClick={(e) => e.stopPropagation()}>
+                          <td className="px-3 py-3 text-center border-r border-[#F0F0F0]" onClick={(e) => e.stopPropagation()}>
                             <div className="flex items-center justify-center gap-2">
-                              <input 
-                                type="checkbox" 
-                                className="h-3.5 w-3.5 rounded-none border-[#D1D5DB] accent-[#8B5CF6] cursor-pointer" 
+                              <input
+                                type="checkbox"
+                                className="h-4 w-4 rounded-none border-[#D4D4D8] accent-[#a855f7] cursor-pointer align-middle"
                                 checked={selectedAdjustments.has(adjustmentId)}
                                 onChange={(e) => handleCheckboxChange(adjustmentId, e.target.checked)}
                               />
                             </div>
                           </td>
-                          <td className="px-3 py-2.5 whitespace-nowrap text-[#4B5563] border-r border-[#E5E7EB]">
+                          <td className="px-3.5 py-3 whitespace-nowrap text-[#525252] border-r border-[#F0F0F0]">
                             {formatDate(adjustment.date)}
                           </td>
-                          <td className="px-3 py-2.5 whitespace-nowrap font-semibold border-r border-[#E5E7EB]">
+                          <td className="px-3.5 py-3 whitespace-nowrap font-semibold border-r border-[#F0F0F0]">
                             <span
-                              className="text-[#8B5CF6] hover:text-[#7C3AED] hover:underline cursor-pointer"
+                              className="text-[#a855f7] hover:text-[#9333ea] hover:underline cursor-pointer"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 handleAdjustmentClick(adjustment);
@@ -653,49 +690,51 @@ const InventoryAdjustments = () => {
                               {adjustment.referenceNumber || (adjustmentId && String(adjustmentId).slice(-8)) || "-"}
                             </span>
                           </td>
-                          <td className="px-3 py-2.5 text-[#111827] font-medium border-r border-[#E5E7EB]">
+                          <td className="px-3.5 py-3 text-[#1B1B1B] font-medium border-r border-[#F0F0F0]">
                             {adjustment.reason || "-"}
                           </td>
-                          <td className="px-3 py-2.5 text-[#4B5563] border-r border-[#E5E7EB]">
-                            <span className="inline-flex items-center rounded-none bg-gray-100 border border-gray-200 px-2 py-0.5 text-[10px] font-bold text-gray-700">
+                          <td className="px-3.5 py-3 text-[#525252] border-r border-[#F0F0F0]">
+                            <span className="inline-flex items-center rounded-none bg-[#F4F4F5] border border-[#E5E5E5] px-2 py-0.5 text-[11px] font-semibold text-[#525252]">
                               {adjustment.adjustmentType === "quantity" ? "QUANTITY" : "VALUE"}
                             </span>
                           </td>
-                          <td className="px-3 py-2.5 border-r border-[#E5E7EB]">
-                            <span className={`inline-flex items-center px-2 py-0.5 text-[10px] font-bold rounded-none ${
-                              adjustment.status === "adjusted"
-                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                : adjustment.status === "pending_approval"
-                                ? "bg-amber-50 text-amber-700 border border-amber-200"
-                                : "bg-gray-100 text-gray-700 border border-gray-200"
-                            }`}>
-                              {adjustment.status === "adjusted" ? "ADJUSTED" : adjustment.status === "pending_approval" ? "PENDING APPROVAL" : "DRAFT"}
-                            </span>
-                            {isSuperAdmin && adjustment.status === "pending_approval" && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleApproveRow(adjustment);
-                                }}
-                                disabled={approvingId !== null}
-                                style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", flexDirection: "row", gap: "4px", height: "28px", padding: "0 10px", marginLeft: "8px", whiteSpace: "nowrap", lineHeight: "1" }}
-                                className="rounded-none bg-[#16a34a] hover:bg-[#15803d] text-[11px] font-bold uppercase tracking-wide text-white transition-colors disabled:opacity-50"
-                              >
-                                {approvingId === adjustmentId ? "Approving..." : "Approve"}
-                              </button>
-                            )}
+                          <td className="px-3.5 py-3 border-r border-[#F0F0F0]">
+                            <div className="flex items-center gap-2 whitespace-nowrap">
+                              <span className={`inline-flex items-center rounded-none border px-2 py-0.5 text-[11px] font-semibold ${
+                                adjustment.status === "adjusted"
+                                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                  : adjustment.status === "pending_approval"
+                                  ? "bg-amber-50 text-amber-700 border-amber-200"
+                                  : "bg-[#F4F4F5] text-[#525252] border-[#E5E5E5]"
+                              }`}>
+                                {adjustment.status === "adjusted" ? "ADJUSTED" : adjustment.status === "pending_approval" ? "PENDING APPROVAL" : "DRAFT"}
+                              </span>
+                              {isSuperAdmin && adjustment.status === "pending_approval" && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleApproveRow(adjustment);
+                                  }}
+                                  disabled={approvingId !== null}
+                                  style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", height: "26px", padding: "0 10px", whiteSpace: "nowrap", lineHeight: "1" }}
+                                  className="rounded-none bg-[#16a34a] hover:bg-[#15803d] text-[11px]! font-semibold uppercase tracking-wide text-white transition-colors disabled:opacity-50"
+                                >
+                                  {approvingId === adjustmentId ? "Approving..." : "Approve"}
+                                </button>
+                              )}
+                            </div>
                           </td>
-                          <td className="px-3 py-2.5 text-[#4B5563] border-r border-[#E5E7EB]">
+                          <td className="px-3.5 py-3 text-[#525252] border-r border-[#F0F0F0]">
                             {adjustment.warehouse || "-"}
                           </td>
-                          <td className="px-3 py-2.5 text-[#4B5563] border-r border-[#E5E7EB]">
+                          <td className="px-3.5 py-3 text-[#525252] border-r border-[#F0F0F0]">
                             {adjustment.createdBy || "-"}
                           </td>
-                          <td className="px-3 py-2.5 text-[#6B7280] border-r border-[#E5E7EB]">
+                          <td className="px-3.5 py-3 text-[#7A7A7A] border-r border-[#F0F0F0] whitespace-nowrap">
                             {formatDateTime(adjustment.createdAt)}
                           </td>
-                          <td className="px-3 py-2.5 text-[#4B5563] max-w-xs truncate">
+                          <td className="px-3.5 py-3 text-[#525252] max-w-xs truncate">
                             {adjustment.description || "-"}
                           </td>
                         </tr>
@@ -708,100 +747,73 @@ const InventoryAdjustments = () => {
           </section>
         </div>
 
-      {/* 2-Step Delete Confirmation Modal */}
-      {showDeleteModal && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-none shadow-xl max-w-md w-full mx-4 border border-[#E5E7EB]">
-            <div className="p-6">
-              {deleteStep === 1 ? (
-                <>
-                  <div className="flex items-center gap-3 mb-4">
-                    <div className="flex-shrink-0 w-10 h-10 rounded-none bg-red-100 flex items-center justify-center border border-red-200">
-                      <AlertTriangle className="text-red-600" size={20} />
-                    </div>
-                    <h3 className="text-lg font-bold text-[#111827] uppercase">
-                      Delete {itemsToDelete.length === 1 ? 'Adjustment' : `${itemsToDelete.length} Adjustments`}?
-                    </h3>
-                  </div>
-                  <p className="text-xs text-[#6B7280] mb-6 font-medium">
-                    Are you sure you want to delete {itemsToDelete.length === 1 ? 'this adjustment' : `these ${itemsToDelete.length} adjustments`}? 
-                    {itemsToDelete.some(item => item.status === 'adjusted') && (
-                      <span className="block mt-2 text-red-600 font-bold">
-                        ⚠️ Some adjustments are already applied. Stock will be reversed before deletion.
-                      </span>
-                    )}
-                  </p>
-                  <div className="flex gap-3 justify-end">
-                    <button
-                      onClick={handleCancelDelete}
-                      className="px-4 py-2 text-xs font-bold uppercase tracking-wider text-[#6B7280] bg-[#EEEEEE] border border-[#E5E7EB] rounded-none hover:bg-[#E2E2E2] transition-colors"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      onClick={handleConfirmDeleteStep1}
-                      className="px-4 py-2 text-xs font-bold uppercase tracking-wider text-white bg-[#dc2626] rounded-none hover:bg-[#b91c1c] transition-colors"
-                    >
-                      Continue
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="flex items-center gap-3 mb-4">
-                    <div className="flex-shrink-0 w-10 h-10 rounded-none bg-red-100 flex items-center justify-center border border-red-200">
-                      <AlertTriangle className="text-red-600" size={20} />
-                    </div>
-                    <h3 className="text-lg font-bold text-[#111827] uppercase">
-                      Final Confirmation
-                    </h3>
-                  </div>
-                  <p className="text-xs text-[#6B7280] mb-4 font-medium">
-                    This action cannot be undone. Are you absolutely sure you want to delete {itemsToDelete.length === 1 ? 'this adjustment' : `these ${itemsToDelete.length} adjustments`}?
-                  </p>
-                  {itemsToDelete.length > 0 && (
-                    <div className="mb-4 p-3 bg-[#F9FAFB] rounded-none max-h-40 overflow-y-auto border border-[#E5E7EB]">
-                      <p className="text-xs font-bold uppercase tracking-wider text-[#4B5563] mb-2">Items to be deleted:</p>
-                      <ul className="text-xs text-[#4B5563] space-y-1">
-                        {itemsToDelete.map((item, idx) => (
-                          <li key={item.id || item._id || idx} className="font-medium">
-                            • {item.referenceNumber || `Ref-${String(item.id || item._id).slice(-8)}`} - {item.reason || 'No reason'}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                  <div className="flex gap-3 justify-end">
-                    <button
-                      onClick={() => setDeleteStep(1)}
-                      className="px-4 py-2 text-xs font-bold uppercase tracking-wider text-[#6B7280] bg-[#EEEEEE] border border-[#E5E7EB] rounded-none hover:bg-[#E2E2E2] transition-colors"
-                      disabled={deleting}
-                    >
-                      Back
-                    </button>
-                    <button
-                      onClick={handleConfirmDeleteStep2}
-                      disabled={deleting}
-                      className="px-4 py-2 text-xs font-bold uppercase tracking-wider text-white bg-[#dc2626] rounded-none hover:bg-[#b91c1c] transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-                    >
-                      {deleting ? (
-                        <>
-                          <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                          DELETING...
-                        </>
-                      ) : (
-                        'CONFIRM DELETE'
-                      )}
-                    </button>
-                  </div>
-                </>
+        {/* 2-step delete confirmation */}
+        {showDeleteModal && (
+          <div
+            className="fixed inset-0 z-[99999] flex items-center justify-center bg-black/40 backdrop-blur-[2px] p-4"
+            onClick={deleting ? undefined : closeDeleteModal}
+            role="dialog"
+            aria-modal="true"
+          >
+            <div
+              className="bg-white rounded-none shadow-[0_20px_60px_rgba(0,0,0,0.16)] w-full max-w-[390px] px-7 py-7 text-center"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <h2 className="text-[18px] font-semibold text-[#1B1B1B] tracking-tight leading-snug">
+                {deleteStep === 1
+                  ? `Delete ${itemsToDelete.length === 1 ? "this adjustment" : `${itemsToDelete.length} adjustments`}?`
+                  : "Final Confirmation"}
+              </h2>
+              <p className="text-[13px] text-[#6A6A6A] mt-2.5 leading-relaxed">
+                {deleteStep === 1
+                  ? `Are you sure you want to delete ${itemsToDelete.length === 1 ? "this adjustment" : `these ${itemsToDelete.length} adjustments`}? This action cannot be undone.`
+                  : `This action cannot be undone. Are you absolutely sure you want to delete ${itemsToDelete.length === 1 ? "this adjustment" : `these ${itemsToDelete.length} adjustments`}?`}
+              </p>
+
+              {deleteStep === 1 && itemsToDelete.some((item) => item.status === "adjusted") && (
+                <div className="mt-4 p-3 rounded-none bg-[#FEF2F2] border border-[#FECACA] text-[#DC2626] text-[12px] font-medium">
+                  Some adjustments are already applied. Stock will be reversed before deletion.
+                </div>
               )}
+              {deleteStep === 2 && itemsToDelete.length > 0 && (
+                <div className="mt-4 p-3 text-left bg-[#FAFAFA] rounded-none max-h-40 overflow-y-auto border border-[#E5E5E5]">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#7A7A7A] mb-1.5">
+                    Items to be deleted
+                  </p>
+                  <ul className="text-[12px] text-[#212121] space-y-1">
+                    {itemsToDelete.map((item, idx) => (
+                      <li key={item.id || item._id || idx} className="font-medium">
+                        • {item.referenceNumber || `Ref-${String(item.id || item._id).slice(-8)}`} - {item.reason || "No reason"}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <div className="mt-7 flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={closeDeleteModal}
+                  disabled={deleting}
+                  className="h-[40px] px-5 rounded-none border-0! bg-[#F4F4F5] hover:bg-[#E5E5E5] text-[#1B1B1B] text-[13px]! font-medium transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {deleteStep === 1 ? "Cancel" : "Back"}
+                </button>
+                <button
+                  type="button"
+                  onClick={deleteStep === 1 ? handleConfirmDeleteStep1 : handleConfirmDeleteStep2}
+                  disabled={deleting}
+                  className="inline-flex! items-center justify-center gap-2 h-[40px] px-5 rounded-none border-0! bg-[#FEE2E2] hover:bg-[#FECACA] text-[#EF4444] text-[13px]! font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {!deleting && <Trash2 size={15} />}
+                  <span>{deleteStep === 1 ? "Continue" : deleting ? "Deleting..." : "Delete"}</span>
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
       </div>
-    </>
+    </div>
   );
 };
 

@@ -684,3 +684,98 @@ html body.sidebar-open [class*="ml-[290px]"] {
 .custom-vertical-scrollbar::-webkit-scrollbar-thumb:hover {
   background: #d1d5db;
 }
+
+/* RootFin UI kit classes used by the Bills page (from bill-ui-export) */
+.rf-btn-primary {
+  background-color: #a855f7 !important;
+  color: #ffffff !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  border-radius: 0.75rem !important;
+  /* rounded-xl (12px) */
+  padding: 0.5rem 1rem !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 0.5rem !important;
+  transition: background-color 0.15s ease-in-out !important;
+  border: 1px solid transparent !important;
+  cursor: pointer !important;
+}
+
+.rf-btn-primary:hover {
+  background-color: #9333ea !important;
+}
+.rf-btn-cancel {
+  background-color: #E9E9E9 !important;
+  color: #212121 !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  border-radius: 0.75rem !important;
+  padding: 0.5rem 1rem !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 0.5rem !important;
+  transition: all 0.15s ease-in-out !important;
+  border: 1px solid transparent !important;
+  cursor: pointer !important;
+}
+
+.rf-btn-cancel:hover {
+  background-color: #dedede !important;
+}
+.rf-field-label,
+label.rf-label {
+  display: block !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  color: #212121 !important;
+  margin-bottom: 6px !important;
+  /* Label-to-field gap: 6px */
+  line-height: 1.4 !important;
+}
+
+.rf-field-label .required,
+label.rf-label .required {
+  color: #DC2626 !important;
+  margin-left: 2px !important;
+}
+
+.rf-input,
+input.rf-input,
+select.rf-input {
+  height: 40px !important;
+  /* Input Height: 40px */
+  border: 1px solid #E5E5E5 !important;
+  /* Border: 1px */
+  border-radius: 10px !important;
+  /* Border radius: 10px */
+  padding: 0 14px !important;
+  /* Horizontal padding: 14px */
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  color: #212121 !important;
+  background-color: #ffffff !important;
+  outline: none !important;
+  transition: border-color 0.15s ease-in-out, box-shadow 0.15s ease-in-out !important;
+  box-sizing: border-box !important;
+  width: 100% !important;
+}
+
+.rf-input:focus,
+input.rf-input:focus,
+select.rf-input:focus,
+textarea.rf-textarea:focus {
+  border-color: #a855f7 !important;
+  /* Focus border: #a855f7 */
+  box-shadow: 0 0 0 1px #a855f7 !important;
+}
+
+.rf-input::placeholder,
+input.rf-input::placeholder,
+textarea.rf-textarea::placeholder {
+  color: #A3A3A3 !important;
+  /* Placeholder: #A3A3A3 */
+  font-weight: 400 !important;
+}
