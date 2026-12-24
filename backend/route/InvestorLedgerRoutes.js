@@ -19,7 +19,7 @@ router.get("/investor-ledgers/share-distribution", getShareDistributionLedger);
 router.get("/investors", getInvestors);
 router.get("/investors/next-code", getNextInvestorCode);
 router.post("/investors", createInvestor);
-// Share Distribution row: the amount to distribute for this investor in this store
+// Share Distribution Value: the amount to distribute for this investor in this store, per month
 router.patch("/investors/:id/distribution-value", setDistributionValue);
 router.delete("/investors/:id", deleteInvestor);
 

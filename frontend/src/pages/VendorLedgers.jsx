@@ -6,6 +6,16 @@ import { useSidebar } from "../hooks/useSidebar.js";
 import DownloadCsvButton from "../components/DownloadCsvButton.jsx";
 import { downloadCsv, csvDate, csvAmount, filenamePart } from "../utils/csvExport.js";
 
+// Where a row comes from. Credit = bills and typed-in entries (owed to the
+// vendor); Debit = purchase returns and vendor payments. Balance = Credit −
+// Debit, running per vendor (worked out on the server).
+const TYPE_LABEL = {
+  entry: "Ledger entry",
+  bill: "Bill",
+  return: "Purchase return",
+  payment: "Payment",
+};
+
 const VendorLedgers = () => {
   const navigate = useNavigate();
   const isSidebarOpen = useSidebar();
@@ -95,7 +105,7 @@ const VendorLedgers = () => {
         const c = Number(r.credit) || 0;
         acc.totalDebit += d;
         acc.totalCredit += c;
-        acc.totalBalance += d - c;
+        acc.totalBalance += c - d;
         return acc;
       },
       { totalDebit: 0, totalCredit: 0, totalBalance: 0 }
@@ -106,6 +116,7 @@ const VendorLedgers = () => {
   const handleDownloadCsv = () => {
     const columns = [
       { label: "Date", value: (r) => csvDate(r.date) },
+      { label: "Type", value: (r) => TYPE_LABEL[r.type] || "" },
       { label: "Vendor Name", value: (r) => r.vendorName || "" },
       { label: "Location", value: (r) => r.storeName || "" },
       { label: "Reference", value: (r) => r.reference || "" },
@@ -116,7 +127,7 @@ const VendorLedgers = () => {
       { label: "Remarks", value: (r) => r.remarks || "" },
     ];
     const totalsRow = [
-      "TOTAL", "", "", "", "",
+      "TOTAL", "", "", "", "", "",
       csvAmount(filteredTotals.totalDebit),
       csvAmount(filteredTotals.totalCredit),
       csvAmount(filteredTotals.totalBalance),
@@ -260,9 +271,9 @@ const VendorLedgers = () => {
                   <th className="py-4 px-6">LOCATION</th>
                   <th className="py-4 px-6">REFERENCE</th>
                   <th className="py-4 px-6">DUE DATE</th>
-                  <th className="py-4 px-6">DEBIT (₹)</th>
-                  <th className="py-4 px-6">CREDIT (₹)</th>
-                  <th className="py-4 px-6">BALANCE</th>
+                  <th className="py-4 px-6" title="Purchase returns (on their bill's row when made against a bill) and vendor payments">DEBIT (₹)</th>
+                  <th className="py-4 px-6" title="Bills and ledger entries (owed to the vendor)">CREDIT (₹)</th>
+                  <th className="py-4 px-6" title="Credit − Debit, running per vendor">BALANCE</th>
                   <th className="py-4 px-6"></th>
                 </tr>
               </thead>
@@ -291,27 +302,37 @@ const VendorLedgers = () => {
                       </td>
                       <td className="py-4 px-6 font-medium text-gray-900">{row.vendorName}</td>
                       <td className="py-4 px-6 text-gray-700">{row.storeName || "-"}</td>
-                      <td className="py-4 px-6 text-gray-700">{row.reference || "-"}</td>
+                      <td className="py-4 px-6 text-gray-700">
+                        <div>{row.reference || "-"}</div>
+                        <div className="text-xs text-gray-500">
+                          {TYPE_LABEL[row.type] || ""}
+                          {row.billNumber ? ` · Bill ${row.billNumber}` : ""}
+                        </div>
+                        {row.type === "bill" && row.returns?.length > 0 && (
+                          <div className="text-xs text-[#9B48D7]" title="Purchase returns against this bill (in Debit)">
+                            Returned: {row.returns.map((r) => `${r.creditNoteNumber} (${formatCurrency(r.amount)})`).join(", ")}
+                          </div>
+                        )}
+                      </td>
                       <td className="py-4 px-6 font-normal text-gray-800 whitespace-nowrap">
                         {row.dueDate ? formatDateDisplay(row.dueDate) : "-"}
                       </td>
                       <td className="py-4 px-6 font-medium text-gray-800">{formatCurrency(row.debit)}</td>
-                      <td
-                        className="py-4 px-6 font-medium text-gray-800"
-                        title={`Vendor payments: ${row.paymentCount || 0} expense${row.paymentCount === 1 ? "" : "s"} in Record Expense`}
-                      >
-                        {formatCurrency(row.credit)}
-                      </td>
+                      <td className="py-4 px-6 font-medium text-gray-800">{formatCurrency(row.credit)}</td>
                       <td className="py-4 px-6 font-semibold text-gray-900">{formatCurrency(row.balance)}</td>
                       <td className="py-4 px-6 text-right">
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(row._id)}
-                          className="text-gray-400 hover:text-red-600 transition-colors cursor-pointer"
-                          title="Delete entry"
-                        >
-                          <Trash2 size={16} />
-                        </button>
+                        {/* Bills, returns and payments are changed on their own pages */}
+                        {row.type === "entry" && (
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(row._id)}
+                            className="text-gray-400 hover:text-red-600 transition-colors cursor-pointer"
+                            title="Delete entry"
+                            aria-label="Delete entry"
+                          >
+                            <Trash2 size={16} />
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))

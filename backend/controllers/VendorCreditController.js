@@ -462,6 +462,117 @@ export const getNextCreditNoteNumber = async (req, res) => {
 };
 
 // Create a new vendor credit
+
+/* ── Returns against a bill ──────────────────────────────────────────────
+ * A purchase return can name the bill its products come from (billId). The
+ * quantity returned per bill line is capped at what was billed minus what
+ * earlier returns (not drafts or cancelled ones) already took back.
+ */
+const INACTIVE_STATUS = /^\s*(draft|cancelled|canceled)\s*$/i;
+
+// Same product on a bill and on a return: item id (or name) + size
+const lineKey = (item) => {
+  const size = String(item?.size || "").trim().toLowerCase();
+  return item?.itemId
+    ? `id:${String(item.itemId)}|${size}`
+    : `name:${String(item?.itemName || "").trim().toLowerCase()}|${size}`;
+};
+
+const addQty = (map, item) => {
+  const key = lineKey(item);
+  map.set(key, (map.get(key) || 0) + (parseFloat(item?.quantity) || 0));
+};
+
+// billId -> Map(lineKey -> quantity already returned)
+const returnedByBill = async (billIds, excludeCreditId) => {
+  const result = new Map(billIds.map((id) => [String(id), new Map()]));
+  if (!billIds.length) return result;
+  const query = { billId: { $in: billIds.map(String) }, status: { $not: INACTIVE_STATUS } };
+  if (excludeCreditId && mongoose.isValidObjectId(excludeCreditId)) query._id = { $ne: excludeCreditId };
+  const credits = await VendorCredit.find(query, { billId: 1, items: 1 }).lean();
+  credits.forEach((c) => (c.items || []).forEach((item) => addQty(result.get(String(c.billId)), item)));
+  return result;
+};
+
+/**
+ * Checks a return against its bill. Returns an error message, or null when it
+ * is fine (or not tied to a bill). Only open returns are checked: drafts do not
+ * take stock back yet.
+ */
+const checkReturnAgainstBill = async (creditData, excludeCreditId) => {
+  if (!creditData.billId || INACTIVE_STATUS.test(creditData.status || "draft")) return null;
+  if (!mongoose.isValidObjectId(creditData.billId)) return "The selected bill was not found.";
+  const bill = await Bill.findById(creditData.billId, { billNumber: 1, items: 1, status: 1 }).lean();
+  if (!bill || INACTIVE_STATUS.test(bill.status || "")) return "The selected bill was not found or is not open.";
+
+  const billed = new Map();
+  const names = new Map();
+  (bill.items || []).forEach((item) => {
+    addQty(billed, item);
+    names.set(lineKey(item), item.itemName || "Item");
+  });
+  const returned = (await returnedByBill([bill._id], excludeCreditId)).get(String(bill._id));
+  const now = new Map();
+  (creditData.items || []).forEach((item) => (parseFloat(item?.quantity) || 0) > 0 && addQty(now, item));
+
+  for (const [key, qty] of now) {
+    if (!billed.has(key)) {
+      return `An item on this return is not on bill ${bill.billNumber}.`;
+    }
+    const left = billed.get(key) - (returned.get(key) || 0);
+    if (qty > left + 1e-9) {
+      return `${names.get(key)}: only ${Math.max(0, left)} left to return on bill ${bill.billNumber} (trying to return ${qty}).`;
+    }
+  }
+  return null;
+};
+
+// GET /api/purchase/vendor-credits/returnable-bills?vendorId=&vendorName=&excludeCreditId=
+// The vendor's bills (not drafts or cancelled), newest first, each line with
+// the quantity billed, already returned and left to return.
+export const getReturnableBills = async (req, res) => {
+  try {
+    const { vendorId, vendorName, excludeCreditId } = req.query;
+    const owner = [];
+    if (vendorId) owner.push({ vendorId: String(vendorId) });
+    if (vendorName && String(vendorName).trim()) {
+      const escaped = String(vendorName).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      owner.push({ vendorName: new RegExp(`^\\s*${escaped}\\s*$`, "i") });
+    }
+    if (!owner.length) return res.status(400).json({ message: "vendorId or vendorName is required" });
+
+    const bills = await Bill.find(
+      { $or: owner, status: { $not: INACTIVE_STATUS } },
+      {
+        billNumber: 1, billDate: 1, finalTotal: 1, status: 1, warehouse: 1, branch: 1, locCode: 1,
+        discount: 1, applyDiscountAfterTax: 1, items: 1,
+      }
+    )
+      .sort({ billDate: -1, createdAt: -1 })
+      .lean();
+
+    const returned = await returnedByBill(bills.map((b) => b._id), excludeCreditId);
+    const data = bills.map((b) => {
+      const done = returned.get(String(b._id));
+      // A product listed twice on the bill: the earlier returns use up the first line first
+      const used = new Map();
+      const items = (b.items || []).map((item) => {
+        const key = lineKey(item);
+        const billedQty = parseFloat(item.quantity) || 0;
+        const take = Math.min(billedQty, Math.max(0, (done.get(key) || 0) - (used.get(key) || 0)));
+        used.set(key, (used.get(key) || 0) + take);
+        return { ...item, billedQty, returnedQty: take, remainingQty: Math.max(0, billedQty - take) };
+      });
+      return { ...b, _id: String(b._id), items, remainingQty: items.reduce((acc, i) => acc + i.remainingQty, 0) };
+    });
+
+    res.status(200).json(data);
+  } catch (error) {
+    console.error("Get returnable bills error:", error);
+    res.status(500).json({ message: "Server error", error: error.message });
+  }
+};
+
 export const createVendorCredit = async (req, res) => {
   try {
     const creditData = req.body;
@@ -491,6 +602,11 @@ export const createVendorCredit = async (req, res) => {
       creditData.discount = { value: '0', type: '%' };
     }
     
+    creditData.billId = creditData.billId ? String(creditData.billId) : "";
+    creditData.billNumber = creditData.billId ? String(creditData.billNumber || "") : "";
+    const billError = await checkReturnAgainstBill(creditData);
+    if (billError) return res.status(400).json({ message: billError });
+
     const existingCredit = await VendorCredit.findOne({ 
       creditNoteNumber: creditData.creditNoteNumber,
       userId: creditData.userId
@@ -642,6 +758,20 @@ export const updateVendorCredit = async (req, res) => {
     if (creditData.discount && typeof creditData.discount !== 'object') {
       creditData.discount = { value: '0', type: '%' };
     }
+
+    if ("billId" in creditData) {
+      creditData.billId = creditData.billId ? String(creditData.billId) : "";
+      creditData.billNumber = creditData.billId ? String(creditData.billNumber || "") : "";
+    }
+    const billError = await checkReturnAgainstBill(
+      {
+        billId: "billId" in creditData ? creditData.billId : existingCredit.billId,
+        status: newStatus,
+        items: creditData.items || existingCredit.items,
+      },
+      id
+    );
+    if (billError) return res.status(400).json({ message: billError });
     
     if (creditData.creditNoteNumber) {
       const existingCreditByNumber = await VendorCredit.findOne({ 

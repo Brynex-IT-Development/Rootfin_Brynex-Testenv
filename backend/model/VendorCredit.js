@@ -11,6 +11,10 @@ const vendorCreditSchema = new mongoose.Schema(
     creditNoteNumber: { type: String, required: true },
     orderNumber: { type: String, default: "" },
     creditDate: { type: Date, required: true },
+    // Bill the products are returned from (Purchase Return → Bill Number);
+    // empty for a return not tied to a bill
+    billId: { type: String, default: "" },
+    billNumber: { type: String, default: "" },
     subject: { type: String, default: "" },
     
     // Tax Settings

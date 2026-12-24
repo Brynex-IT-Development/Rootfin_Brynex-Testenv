@@ -934,6 +934,20 @@ const ItemDropdown = ({ rowId, value, onChange, onNewItem, selectedWarehouse = "
   );
 };
 
+// Same product on a bill and on a return: item id (or name) + size. Must match
+// lineKey in backend/controllers/VendorCreditController.js.
+const billLineKey = (itemId, itemName, size) => {
+  const s = String(size || "").trim().toLowerCase();
+  return itemId ? `id:${String(itemId)}|${s}` : `name:${String(itemName || "").trim().toLowerCase()}|${s}`;
+};
+
+const formatBillDate = (date) => {
+  if (!date) return "";
+  const d = new Date(date);
+  if (isNaN(d.getTime())) return "";
+  return `${String(d.getDate()).padStart(2, "0")} ${d.toLocaleString("en-US", { month: "short" })} ${d.getFullYear()}`;
+};
+
 // New Vendor Credit Form Component
 const NewVendorCreditForm = ({ creditId, isEditMode = false }) => {
   const navigate = useNavigate();
@@ -944,6 +958,11 @@ const NewVendorCreditForm = ({ creditId, isEditMode = false }) => {
   const [creditNoteNumber, setCreditNoteNumber] = useState("");
   const [creditNoteNumberLoading, setCreditNoteNumberLoading] = useState(false);
   const [orderNumber, setOrderNumber] = useState("");
+  // Bill the products are returned from (optional)
+  const [billId, setBillId] = useState("");
+  const [billNumber, setBillNumber] = useState("");
+  const [returnableBills, setReturnableBills] = useState([]);
+  const [billsLoading, setBillsLoading] = useState(false);
   const [showNumberPreferencesModal, setShowNumberPreferencesModal] = useState(false);
   const [numberPreferences, setNumberPreferences] = useState(() => {
     // Load from localStorage or use defaults
@@ -1595,6 +1614,111 @@ const NewVendorCreditForm = ({ creditId, isEditMode = false }) => {
 
   const [loadingCredit, setLoadingCredit] = useState(false);
 
+  // The selected vendor's bills, with what is left to return on each line
+  const vendorKey = selectedVendor ? String(selectedVendor._id || selectedVendor.id || selectedVendor.displayName || "") : "";
+  useEffect(() => {
+    if (!selectedVendor) {
+      setReturnableBills([]);
+      return;
+    }
+    let cancelled = false;
+    const load = async () => {
+      setBillsLoading(true);
+      try {
+        const params = new URLSearchParams();
+        const vid = selectedVendor._id || selectedVendor.id;
+        if (vid) params.set("vendorId", String(vid));
+        const vname = selectedVendor.displayName || selectedVendor.companyName || "";
+        if (vname) params.set("vendorName", vname);
+        if (isEditMode && creditId) params.set("excludeCreditId", creditId);
+        const res = await fetch(`${API_URL}/api/purchase/vendor-credits/returnable-bills?${params}`);
+        const data = res.ok ? await res.json() : [];
+        if (!cancelled) setReturnableBills(Array.isArray(data) ? data : []);
+      } catch (err) {
+        console.error("Error loading bills for vendor:", err);
+        if (!cancelled) setReturnableBills([]);
+      } finally {
+        if (!cancelled) setBillsLoading(false);
+      }
+    };
+    load();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vendorKey, API_URL, isEditMode, creditId]);
+
+  const selectedBill = returnableBills.find((b) => b._id === billId) || null;
+
+  // Left to return on the selected bill, per product (all its lines together)
+  const remainingByKey = (() => {
+    const map = new Map();
+    (selectedBill?.items || []).forEach((item) => {
+      const key = billLineKey(item.itemId, item.itemName, item.size);
+      map.set(key, (map.get(key) || 0) + (Number(item.remainingQty) || 0));
+    });
+    return map;
+  })();
+  const rowKey = (row) => billLineKey(row.itemData?._id, row.item || row.itemData?.itemName, row.size);
+
+  // Picking a bill fills the items with its lines (quantity = what is left to
+  // return), and copies its warehouse, branch and discount so amounts match it.
+  const handleSelectBill = (id) => {
+    if (!id) {
+      setBillId("");
+      setBillNumber("");
+      return;
+    }
+    const bill = returnableBills.find((b) => b._id === id);
+    if (!bill) return;
+    const hasTyped = tableRows.some((r) => r.item || r.itemData);
+    if (hasTyped && !window.confirm(`Replace the items below with the items from bill ${bill.billNumber}?`)) return;
+
+    setBillId(bill._id);
+    setBillNumber(bill.billNumber || "");
+    if (bill.warehouse) setWarehouse(bill.warehouse);
+    if (bill.branch) setBranch(bill.branch);
+    const billDiscount = bill.discount && typeof bill.discount === "object" ? bill.discount : { value: "0", type: "%" };
+    setDiscount({ value: String(billDiscount.value ?? "0"), type: billDiscount.type || "%" });
+    setApplyDiscountAfterTax(!!bill.applyDiscountAfterTax);
+
+    const allTaxOptions = [...taxOptions, ...nonTaxableOptions];
+    const discountConfig = {
+      value: String(billDiscount.value ?? "0"),
+      type: billDiscount.type || "%",
+      applyAfterTax: !!bill.applyDiscountAfterTax,
+    };
+    const rows = (bill.items || [])
+      .filter((item) => (Number(item.remainingQty) || 0) > 0)
+      .map((item, index) => {
+        // Bill's tax id, or the GST option with the bill line's rate
+        let tax = item.tax || "";
+        if (!allTaxOptions.some((t) => t.id === tax) && Number(item.taxPercent) > 0) {
+          tax = taxOptions.find((t) => t.rate === Number(item.taxPercent))?.id || tax;
+        }
+        const row = {
+          id: Date.now() + index,
+          item: item.itemName || "",
+          itemData: item.itemId ? { _id: item.itemId, itemName: item.itemName } : null,
+          itemDescription: item.itemDescription || "",
+          account: item.account || "",
+          size: item.size || "",
+          quantity: String(item.remainingQty),
+          rate: String(item.rate ?? 0),
+          tax,
+        };
+        const gst = calculateGSTLineItem(row, discountConfig, allTaxOptions);
+        return { ...row, ...gst, amount: gst.baseAmount };
+      });
+    if (rows.length === 0) {
+      alert(`Everything on bill ${bill.billNumber} has already been returned.`);
+      setBillId("");
+      setBillNumber("");
+      return;
+    }
+    setTableRows(rows);
+  };
+
   // Load credit data when in edit mode
   useEffect(() => {
     if (isEditMode && creditId) {
@@ -1620,6 +1744,8 @@ const NewVendorCreditForm = ({ creditId, isEditMode = false }) => {
           // Populate form fields
           setCreditNoteNumber(creditData.creditNoteNumber || "");
           setOrderNumber(creditData.orderNumber || "");
+          setBillId(creditData.billId || "");
+          setBillNumber(creditData.billNumber || "");
           setCreditDate(formatDateForInput(creditData.creditDate));
           setBranch(creditData.branch || "Head Office");
           setSubject(creditData.subject || "");
@@ -1696,6 +1822,27 @@ const NewVendorCreditForm = ({ creditId, isEditMode = false }) => {
       return;
     }
     
+    // Against a bill: only its products, and no more than is left to return
+    if (billId && selectedBill) {
+      const wanted = new Map();
+      tableRows.forEach((row) => {
+        const qty = parseFloat(row.quantity) || 0;
+        if (qty > 0) wanted.set(rowKey(row), (wanted.get(rowKey(row)) || 0) + qty);
+      });
+      for (const [key, qty] of wanted) {
+        const row = tableRows.find((r) => rowKey(r) === key);
+        const name = row?.item || row?.itemData?.itemName || "An item";
+        if (!remainingByKey.has(key)) {
+          alert(`${name} is not on bill ${billNumber}. Remove it, or clear the bill selection.`);
+          return;
+        }
+        if (qty > remainingByKey.get(key) + 1e-9) {
+          alert(`${name}: only ${remainingByKey.get(key)} left to return on bill ${billNumber}.`);
+          return;
+        }
+      }
+    }
+
     // Credit note number will be auto-generated if not provided
     if (!creditNoteNumber && !isEditMode) {
       alert("Please wait for credit note number to be generated.");
@@ -1766,6 +1913,8 @@ const NewVendorCreditForm = ({ creditId, isEditMode = false }) => {
         branch: branch,
         creditNoteNumber: creditNoteNumber,
         orderNumber: orderNumber || "",
+        billId: billId || "",
+        billNumber: billId ? billNumber : "",
         creditDate: creditDateObj,
         subject: subject || "",
         reverseCharge: reverseCharge,
@@ -1851,9 +2000,47 @@ const NewVendorCreditForm = ({ creditId, isEditMode = false }) => {
                   <Label required>Vendor Name</Label>
                   <VendorDropdown
                     value={selectedVendor}
-                    onChange={(vendor) => setSelectedVendor(vendor)}
+                    onChange={(vendor) => {
+                      setSelectedVendor(vendor);
+                      setBillId("");
+                      setBillNumber("");
+                    }}
                     onNewVendor={() => navigate("/purchase/vendors/new")}
                   />
+                </div>
+
+                <div className="space-y-2">
+                  <Label>Bill Number</Label>
+                  <Select
+                    value={billId}
+                    onChange={(e) => handleSelectBill(e.target.value)}
+                    disabled={!selectedVendor || billsLoading}
+                  >
+                    <option value="">
+                      {!selectedVendor
+                        ? "Select a vendor first"
+                        : billsLoading
+                        ? "Loading bills..."
+                        : returnableBills.length === 0
+                        ? "No bills for this vendor"
+                        : "Select a bill to return products from"}
+                    </option>
+                    {/* Keep a saved bill visible even if it is no longer listed */}
+                    {billId && !selectedBill && <option value={billId}>{billNumber || "Saved bill"}</option>}
+                    {returnableBills.map((b) => (
+                      <option key={b._id} value={b._id} disabled={b.remainingQty <= 0 && b._id !== billId}>
+                        {b.billNumber}
+                        {formatBillDate(b.billDate) ? ` · ${formatBillDate(b.billDate)}` : ""}
+                        {` · ₹${Number(b.finalTotal || 0).toLocaleString("en-IN")}`}
+                        {b.remainingQty <= 0 ? " · fully returned" : ""}
+                      </option>
+                    ))}
+                  </Select>
+                  {billId && (
+                    <p className="text-xs text-[#64748b]">
+                      Items are from bill {billNumber}. Lower the quantities or delete rows for products you are not returning.
+                    </p>
+                  )}
                 </div>
 
                 <div className="space-y-2">
@@ -2055,7 +2242,21 @@ const NewVendorCreditForm = ({ creditId, isEditMode = false }) => {
                             onChange={(e) => handleUpdateRow(row.id, "quantity", e.target.value)}
                             className="table-input"
                             step="0.01"
+                            min="0"
                           />
+                          {selectedBill && (row.item || row.itemData) && (
+                            remainingByKey.has(rowKey(row)) ? (
+                              <div
+                                className={`mt-1 text-[11px] ${
+                                  (parseFloat(row.quantity) || 0) > remainingByKey.get(rowKey(row)) + 1e-9 ? "text-red-600" : "text-[#64748b]"
+                                }`}
+                              >
+                                {remainingByKey.get(rowKey(row))} left on bill
+                              </div>
+                            ) : (
+                              <div className="mt-1 text-[11px] text-red-600">Not on this bill</div>
+                            )
+                          )}
                         </td>
                         <td className="px-4 py-3">
                           <div className="space-y-1">

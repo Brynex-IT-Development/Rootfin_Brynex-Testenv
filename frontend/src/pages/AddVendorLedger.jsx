@@ -68,7 +68,7 @@ const AddVendorLedger = () => {
     }
     const debitNum = parseFloat(debit) || 0;
     if (debitNum <= 0) {
-      setStatusMessage({ type: "error", text: "Please enter a valid Debit amount." });
+      setStatusMessage({ type: "error", text: "Please enter a valid Credit amount." });
       return;
     }
     if (!dueDate) {
@@ -241,10 +241,11 @@ const AddVendorLedger = () => {
               </div>
             </div>
 
-            {/* Row 3: Debit & Credit (automatic) */}
+            {/* Row 3: Credit (typed in, owed to the vendor) & Debit (automatic).
+                The amount is still sent as `debit`, which the server shows as Credit. */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
               <div>
-                <label className="block text-xs font-medium text-gray-600 mb-2">Debit (₹)</label>
+                <label className="block text-xs font-medium text-gray-600 mb-2">Credit (₹)</label>
                 <input
                   type="number"
                   step="any"
@@ -257,11 +258,11 @@ const AddVendorLedger = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-gray-600 mb-2">Credit (₹)</label>
+                <label className="block text-xs font-medium text-gray-600 mb-2">Debit (₹)</label>
                 <div className="flex items-start gap-2.5 min-h-11 px-3.5 py-2.5 rounded-xl border border-dashed border-gray-200 bg-gray-50 text-xs text-gray-500 leading-relaxed">
                   <Info size={14} className="shrink-0 mt-0.5 text-gray-400" />
                   <span>
-                    Filled automatically from <span className="font-semibold text-gray-700">Vendor / Vendors</span> payments recorded for this vendor in Record Expense → Indirect Expense.
+                    Filled automatically from this vendor&apos;s <span className="font-semibold text-gray-700">purchase returns</span> and <span className="font-semibold text-gray-700">Vendor / Vendors</span> payments in Record Expense → Indirect Expense. Bills are added to Credit automatically.
                   </span>
                 </div>
               </div>

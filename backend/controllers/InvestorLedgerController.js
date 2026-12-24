@@ -131,7 +131,7 @@ export const createInvestor = async (req, res) => {
 // Lightweight list (one item per investor per store) for the Investor pickers
 export const getInvestors = async (_req, res) => {
   try {
-    const investors = await Investor.find({}, { name: 1, investorCode: 1, storeName: 1, locCode: 1, capitalPercent: 1 })
+    const investors = await Investor.find({}, { name: 1, investorCode: 1, storeName: 1, locCode: 1, capitalPercent: 1, monthlyDistributions: 1 })
       .sort({ name: 1, storeName: 1 })
       .lean();
     res.status(200).json({ success: true, data: investors });
@@ -236,30 +236,29 @@ const getInvestorExpenses = async (investors, category, to) => {
  * every store that investor has invested in.
  *  - `entries` / `total`: only the entries dated between the From and To dates.
  *  - `balance` (and each entry's running balance): counts every entry up to the
- *    To Date, or with `rangeOnly` (Share Distribution) only the entries in the range.
- * A row is listed when it has an entry in the range; with `listNewInvestments`
- * (Share Distribution) also when its investment date is in the range.
+ *    To Date.
+ * A row is listed when it has an entry in the range, or a balance that is not
+ * 0. So a newly added investor shows straight away, a row cleared before the
+ * From date is hidden, and a range that includes the clearing entry (or ends
+ * before it) still lists it. Investments dated after the To date are left out.
+ * Nothing is deleted.
  */
-const buildLedgerRows = async (
-  params,
-  category,
-  startOf,
-  { listNewInvestments = false, rangeOnly = false } = {}
-) => {
+const buildLedgerRows = async (params, category, startOf) => {
   const { locCode, investorCode } = params;
   const query = {};
   if (locCode && locCode !== "all") query.locCode = String(locCode);
   if (investorCode && investorCode !== "all") query.investorCode = String(investorCode).trim().toUpperCase();
 
   const { from, to } = readRange(params);
+  // Not invested yet by the To date: not part of this range
+  if (to) query.investmentDate = { $lte: to };
   const investors = await Investor.find(query).sort({ investmentDate: 1, createdAt: 1 }).lean();
   const expenses = await getInvestorExpenses(investors, category, to);
 
   return investors
     .map((inv) => {
-      const start = startOf(inv);
-      const upToTo = expenses.get(String(inv._id));
-      const counted = rangeOnly ? upToTo.filter((e) => inRange(e.date, from, to)) : upToTo;
+      const start = startOf(inv, to);
+      const counted = expenses.get(String(inv._id));
       let running = start;
       const withBalance = counted.map((e) => {
         running = round2(running - e.amount);
@@ -268,16 +267,15 @@ const buildLedgerRows = async (
       const entries = withBalance.filter((e) => inRange(e.date, from, to));
       return { inv, start, entries, total: sum(entries), balance: round2(start - sum(counted)) };
     })
-    .filter(
-      ({ inv, entries }) => entries.length > 0 || (listNewInvestments && inRange(inv.investmentDate, from, to))
-    );
+    .filter(({ entries, balance }) => entries.length > 0 || balance !== 0);
 };
 
 const lastDate = (entries) => (entries.length ? entries[entries.length - 1].date : null);
 
 /**
  * Share Capital ledger: one row per investor per store that has a withdrawal
- * ("Investors withdrawal" expense) dated in the From/To range. Withdraw Amount =
+ * ("Investors withdrawal" expense) dated in the From/To range, or a balance
+ * left (a new investor shows straight away). Withdraw Amount =
  * withdrawals in the range; Balance = Investment - all withdrawals up to To Date.
  */
 export const getShareCapitalLedger = async (req, res) => {
@@ -309,27 +307,40 @@ export const getShareCapitalLedger = async (req, res) => {
   }
 };
 
-// null when not set yet (shown as "Not set"; counts as 0)
-const distributionValueOf = (inv) =>
-  inv.distributionValue === null || inv.distributionValue === undefined ? null : Number(inv.distributionValue) || 0;
+const MONTH_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])$/;
 
-const investorProfit = (inv) =>
-  round2(((distributionValueOf(inv) || 0) * (Number(inv.capitalPercent) || 0)) / 100);
+// "YYYY-MM" month overlaps the From/To range (either end may be open)
+const monthInRange = (month, from, to) => {
+  const m = MONTH_PATTERN.exec(month || "");
+  if (!m) return false;
+  const start = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, 1));
+  const end = new Date(Date.UTC(Number(m[1]), Number(m[2]), 0, 23, 59, 59, 999));
+  return (!to || start <= to) && (!from || end >= from);
+};
+
+// Total of the monthly values for the months in the range (either end may be
+// open); null when none is set for those months (shown as "Not set"; counts as 0)
+const distributionValueOf = (inv, from, to) => {
+  const months = (inv.monthlyDistributions || []).filter((d) => monthInRange(d.month, from, to));
+  return months.length ? round2(months.reduce((acc, d) => acc + (Number(d.value) || 0), 0)) : null;
+};
+
+// Profit owed for every month up to the To date
+const investorProfit = (inv, to) =>
+  round2(((distributionValueOf(inv, null, to) || 0) * (Number(inv.capitalPercent) || 0)) / 100);
 
 /**
  * Share Distribution ledger: one row per investor per store with a payment
- * ("Investors Distribution" expense) dated in the From/To range, or invested in it.
- * Distribution Value = the amount typed in on the row (see setDistributionValue);
- * Investor Profit = Distribution Value x Capital %; Payment = payments in the
- * range; Balance = Investor Profit - Payment. Payments outside the From/To dates
- * are not shown or counted.
+ * ("Investors Distribution" expense) in the From/To range, or a balance left.
+ * Distribution Value = total of the monthly values (see setDistributionValue)
+ * for every month up to the To date; Investor Profit = Distribution Value x
+ * Capital %; Payment = payments in the range; Balance = Investor Profit - all
+ * payments up to the To date (as Share Capital does with withdrawals).
  */
 export const getShareDistributionLedger = async (req, res) => {
   try {
-    const rows = await buildLedgerRows(req.query, DISTRIBUTION_CATEGORY, investorProfit, {
-      listNewInvestments: true,
-      rangeOnly: true,
-    });
+    const rows = await buildLedgerRows(req.query, DISTRIBUTION_CATEGORY, investorProfit);
+    const { to } = readRange(req.query);
 
     const data = rows.map(({ inv, start, entries, total, balance }) => ({
       _id: inv._id,
@@ -339,7 +350,7 @@ export const getShareDistributionLedger = async (req, res) => {
       locCode: inv.locCode,
       investmentDate: inv.investmentDate,
       investment: Number(inv.investment) || 0,
-      distributionValue: distributionValueOf(inv),
+      distributionValue: distributionValueOf(inv, null, to),
       capitalPercent: Number(inv.capitalPercent) || 0,
       investorProfit: start,
       payments: entries,
@@ -367,14 +378,19 @@ export const getShareDistributionLedger = async (req, res) => {
 };
 
 /**
- * Sets the Distribution Value of one investor in one store (the Share
- * Distribution row). Body: { distributionValue } — a number >= 0, or
- * null / "" to clear it back to "Not set".
+ * Sets the Distribution Value of one investor in one store for one month.
+ * Body: { month: "YYYY-MM", distributionValue } — a number >= 0, or null / ""
+ * to clear that month back to "Not set".
  */
 export const setDistributionValue = async (req, res) => {
   try {
     const { id } = req.params;
     if (badId(id)) return notFound(res);
+
+    const month = String(req.body?.month || "").trim();
+    if (!MONTH_PATTERN.test(month)) {
+      return res.status(400).json({ success: false, message: "Pick a month." });
+    }
 
     const raw = req.body?.distributionValue;
     let value = null;
@@ -386,17 +402,26 @@ export const setDistributionValue = async (req, res) => {
       value = round2(value);
     }
 
-    const investor = await Investor.findByIdAndUpdate(
+    // Replace that month's entry (or remove it when cleared)
+    let investor = await Investor.findByIdAndUpdate(
       id,
-      { $set: { distributionValue: value } },
-      { new: true, runValidators: true }
+      { $pull: { monthlyDistributions: { month } } },
+      { new: true }
     ).lean();
     if (!investor) return notFound(res);
+    if (value !== null) {
+      investor = await Investor.findByIdAndUpdate(
+        id,
+        { $push: { monthlyDistributions: { month, value } } },
+        { new: true, runValidators: true }
+      ).lean();
+      if (!investor) return notFound(res);
+    }
 
     res.status(200).json({
       success: true,
       message: "Distribution value saved",
-      data: { _id: investor._id, distributionValue: investor.distributionValue, investorProfit: investorProfit(investor) },
+      data: { _id: investor._id, month, distributionValue: value, monthlyDistributions: investor.monthlyDistributions },
     });
   } catch (error) {
     console.error("Error saving distribution value:", error);

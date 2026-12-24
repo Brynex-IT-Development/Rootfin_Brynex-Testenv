@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowLeft, Plus, ChevronDown, ChevronRight, Pencil, Check, X } from "lucide-react";
+import { ArrowLeft, Plus, ChevronDown, ChevronRight } from "lucide-react";
 import baseUrl from "../api/api.js";
 import { useSidebar } from "../hooks/useSidebar.js";
 import useLedgerLocations from "../hooks/useLedgerLocations.js";
@@ -68,153 +68,164 @@ const FromExpenseNote = ({ category }) => (
   </p>
 );
 
-const round2 = (n) => Math.round(n * 100) / 100;
+const isValueSet = (v) => v !== null && v !== undefined;
 
-// Share Distribution row with a new Distribution Value: Investor Profit =
-// value x Capital %, and the balances count down from it (as the server does).
-const withDistributionValue = (row, value) => {
-  const profit = round2(((Number(value) || 0) * (Number(row.capitalPercent) || 0)) / 100);
-  let running = profit;
-  const payments = (row.payments || []).map((p) => {
-    running = round2(running - (Number(p.amount) || 0));
-    return { ...p, balance: running };
-  });
-  return {
-    ...row,
-    distributionValue: value,
-    investorProfit: profit,
-    payments,
-    balance: round2(profit - (Number(row.totalPaid) || 0)),
-  };
+// "YYYY-MM" for the month a Date falls in (local time)
+const formatMonthStr = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+
+// "2026-01" -> "January 2026"
+const formatMonthDisplay = (month) => {
+  const [y, m] = String(month || "").split("-").map(Number);
+  if (!y || !m) return "-";
+  return new Date(y, m - 1, 1).toLocaleString("en-US", { month: "long", year: "numeric" });
 };
 
-const distributionTotals = (rows) => {
-  const t = rows.reduce(
-    (acc, r) => {
-      acc.totalDistribution += Number(r.distributionValue) || 0;
-      acc.totalProfit += Number(r.investorProfit) || 0;
-      acc.totalPaid += Number(r.totalPaid) || 0;
-      acc.totalBalance += Number(r.balance) || 0;
-      return acc;
-    },
-    { totalDistribution: 0, totalProfit: 0, totalPaid: 0, totalBalance: 0 }
+// The investor's value for one month, or null when not set
+const monthValueOf = (inv, month) => {
+  const entry = (inv.monthlyDistributions || []).find((d) => d.month === month);
+  return entry ? Number(entry.value) || 0 : null;
+};
+
+// Read-only Distribution Value (set on the Share Distribution Value tab)
+const DistributionValueText = ({ value }) =>
+  isValueSet(value) ? (
+    <span className="font-medium text-gray-800">{formatCurrency(value)}</span>
+  ) : (
+    <span className="text-xs italic text-gray-400">Not set</span>
   );
-  return Object.fromEntries(Object.entries(t).map(([k, v]) => [k, round2(v)]));
-};
 
-const iconButton =
-  "flex! items-center justify-center w-8 h-8 rounded-lg cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed";
 
-// Distribution Value cell: the amount, and a pencil that turns the cell into
-// an input. Enter or ✓ saves, Esc or ✕ cancels. Empty clears it to "Not set".
-const DistributionValueCell = ({ row, onSaved }) => {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState("");
+const entryInput =
+  "w-full h-11 px-4 rounded-xl border border-gray-200 bg-white text-sm text-gray-900 focus:outline-none focus:border-[#9B48D7] focus:ring-4 focus:ring-purple-500/10 shadow-xs";
+
+// Share Distribution Value tab: entry form only (the values are shown on the
+// Share Distribution tab). One value per investor per store per month; saving
+// a month that already has a value replaces it, and an empty amount clears it.
+const DistributionValueEntry = ({ investors, investorsLoaded, onSaved }) => {
+  const [month, setMonth] = useState(() => formatMonthStr(new Date()));
+  const [investorId, setInvestorId] = useState("");
+  const [amount, setAmount] = useState("");
   const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState(null);
-  const isSet = row.distributionValue !== null && row.distributionValue !== undefined;
+  const [message, setMessage] = useState(null); // { type: "success" | "error", text }
 
-  const startEdit = () => {
-    setDraft(isSet ? String(row.distributionValue) : "");
-    setSaveError(null);
-    setEditing(true);
-  };
+  // Investors in more than one store: their options name the store too
+  const multiStore = useMemo(() => {
+    const count = new Map();
+    investors.forEach((i) => count.set(i.investorCode, (count.get(i.investorCode) || 0) + 1));
+    return new Set([...count].filter(([, n]) => n > 1).map(([code]) => code));
+  }, [investors]);
 
-  const cancel = () => {
-    setEditing(false);
-    setSaveError(null);
-  };
+  const selected = investors.find((i) => i._id === investorId);
+  const alreadySaved = selected && isValueSet(monthValueOf(selected, month));
 
-  const save = async () => {
-    const text = draft.trim();
+  const save = async (e) => {
+    e.preventDefault();
+    if (!month) return setMessage({ type: "error", text: "Pick a month." });
+    if (!selected) return setMessage({ type: "error", text: "Pick an investor." });
+    const text = amount.trim();
     const value = text === "" ? null : Number(text);
+    if (value === null && !alreadySaved) return setMessage({ type: "error", text: "Enter the distribution value." });
     if (value !== null && (!Number.isFinite(value) || value < 0)) {
-      setSaveError("Enter an amount of 0 or more");
-      return;
+      return setMessage({ type: "error", text: "Enter an amount of 0 or more." });
     }
     setSaving(true);
-    setSaveError(null);
+    setMessage(null);
     try {
-      const res = await fetch(`${baseUrl.baseUrl}api/investors/${row._id}/distribution-value`, {
+      const res = await fetch(`${baseUrl.baseUrl}api/investors/${selected._id}/distribution-value`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ distributionValue: value }),
+        body: JSON.stringify({ month, distributionValue: value }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) throw new Error(json.message || `Could not save (${res.status})`);
-      onSaved(row._id, json.data?.distributionValue ?? null);
-      setEditing(false);
+      onSaved(selected._id, json.data?.monthlyDistributions || []);
+      setAmount("");
+      setMessage({
+        type: "success",
+        text: `${value === null ? "Cleared" : "Saved"} the distribution value for ${selected.name} (${selected.storeName}), ${formatMonthDisplay(month)}.`,
+      });
     } catch (err) {
-      setSaveError(err.message || "Could not save");
+      setMessage({ type: "error", text: err.message || "Could not save" });
     } finally {
       setSaving(false);
     }
   };
 
-  if (editing) {
-    return (
-      <div className="flex flex-col items-center gap-1">
-        <div className="flex items-center justify-center gap-1.5">
-          <input
-            type="number"
-            min="0"
-            step="0.01"
-            inputMode="decimal"
-            autoFocus
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") save();
-              if (e.key === "Escape") cancel();
-            }}
-            disabled={saving}
-            placeholder="Amount"
-            aria-label={`Distribution value for ${row.name}, ${row.storeName}`}
-            className="w-32 h-9 px-3 rounded-lg border border-[#9B48D7] bg-white text-sm text-right text-gray-900 focus:outline-none focus:ring-4 focus:ring-purple-500/10"
-          />
-          <button
-            type="button"
-            onClick={save}
-            disabled={saving}
-            title="Save"
-            aria-label="Save distribution value"
-            className={`${iconButton} bg-[#9B48D7] hover:bg-[#8B38C7] text-white`}
-          >
-            <Check size={16} />
-          </button>
-          <button
-            type="button"
-            onClick={cancel}
-            disabled={saving}
-            title="Cancel"
-            aria-label="Cancel"
-            className={`${iconButton} border border-gray-200 text-gray-600 hover:bg-gray-100`}
-          >
-            <X size={16} />
-          </button>
-        </div>
-        {saveError && <div className="text-[11px] text-red-600">{saveError}</div>}
-      </div>
-    );
-  }
+  const label = "block text-xs font-medium text-gray-600 mb-1.5";
 
   return (
-    <div className="flex items-center justify-center gap-2">
-      {isSet ? (
-        <span className="font-medium text-gray-800">{formatCurrency(row.distributionValue)}</span>
-      ) : (
-        <span className="text-xs italic text-gray-400">Not set</span>
+    <form onSubmit={save} className="max-w-xl bg-white rounded-2xl border border-gray-200 shadow-xs p-6 sm:p-8 space-y-5">
+      <div>
+        <label htmlFor="dv-month" className={label}>Month</label>
+        <input
+          id="dv-month"
+          type="month"
+          value={month}
+          onChange={(e) => { setMonth(e.target.value); setMessage(null); }}
+          className={entryInput}
+          required
+        />
+      </div>
+      <div>
+        <label htmlFor="dv-investor" className={label}>Investor Name</label>
+        <div className="relative">
+          <select
+            id="dv-investor"
+            value={investorId}
+            onChange={(e) => { setInvestorId(e.target.value); setMessage(null); }}
+            className={`${entryInput} pr-10 appearance-none cursor-pointer`}
+            required
+          >
+            <option value="">{investorsLoaded ? "Select investor" : "Loading investors..."}</option>
+            {investors.map((i) => (
+              <option key={i._id} value={i._id}>
+                {i.name} ({i.investorCode}){multiStore.has(i.investorCode) ? ` · ${i.storeName}` : ""}
+              </option>
+            ))}
+          </select>
+          <ChevronDown size={16} className="absolute right-3.5 top-1/2 -translate-y-1/2 text-gray-500 pointer-events-none" />
+        </div>
+      </div>
+      <div>
+        <label htmlFor="dv-amount" className={label}>Distribution Value (₹)</label>
+        <input
+          id="dv-amount"
+          type="number"
+          min="0"
+          step="0.01"
+          inputMode="decimal"
+          value={amount}
+          onChange={(e) => { setAmount(e.target.value); setMessage(null); }}
+          placeholder="Amount"
+          className={entryInput}
+        />
+        {alreadySaved && (
+          <p className="mt-1.5 text-xs text-amber-700">
+            A value is already saved for this investor for {formatMonthDisplay(month)}. Saving replaces it; leave the amount empty to clear it.
+          </p>
+        )}
+      </div>
+
+      {message && (
+        <div
+          role={message.type === "error" ? "alert" : "status"}
+          className={`p-3 rounded-xl text-sm font-medium border ${
+            message.type === "error" ? "bg-red-50 text-red-800 border-red-200" : "bg-green-50 text-green-800 border-green-200"
+          }`}
+        >
+          {message.text}
+        </div>
       )}
+
       <button
-        type="button"
-        onClick={startEdit}
-        title={isSet ? "Edit distribution value" : "Add distribution value"}
-        aria-label={isSet ? "Edit distribution value" : "Add distribution value"}
-        className={`${iconButton} text-[#9B48D7] hover:bg-purple-50`}
+        type="submit"
+        disabled={saving}
+        className="w-full h-11 rounded-xl bg-[#9B48D7] hover:bg-[#8B38C7] text-white text-sm! font-semibold shadow-xs transition-all cursor-pointer disabled:opacity-50"
       >
-        <Pencil size={14} />
+        {saving ? "Saving..." : "Save"}
       </button>
-    </div>
+      <p className="text-xs text-gray-500">The values are shown on the Share Distribution tab.</p>
+    </form>
   );
 };
 
@@ -232,13 +243,14 @@ const InvestorLedgers = () => {
   const today = new Date();
   const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
 
-  const [tab, setTab] = useState("capital"); // "capital" | "distribution"
+  const [tab, setTab] = useState("capital"); // "capital" | "distribution" | "value"
   const [dateFrom, setDateFrom] = useState(formatDateStr(firstDay));
   const [dateTo, setDateTo] = useState(formatDateStr(today));
   const [locCode, setLocCode] = useState("all");
   const [investorCode, setInvestorCode] = useState("all"); // Investor ID: all their stores
 
   const [investors, setInvestors] = useState([]); // one item per investor per store
+  const [investorsLoaded, setInvestorsLoaded] = useState(false);
   const [rows, setRows] = useState([]);
   const [totals, setTotals] = useState({});
   const [expanded, setExpanded] = useState(() => new Set());
@@ -263,6 +275,8 @@ const InvestorLedgers = () => {
         setInvestors(Array.isArray(json?.data) ? json.data : []);
       } catch (err) {
         console.warn("Could not load investors:", err);
+      } finally {
+        setInvestorsLoaded(true);
       }
     };
     load();
@@ -312,20 +326,18 @@ const InvestorLedgers = () => {
     setRows([]);
     setTotals({});
     setExpanded(new Set());
+    if (next === "value") {
+      // No ledger fetch here; drop any one still running
+      latestFetch.current += 1;
+      setLoading(false);
+      setError(null);
+      return;
+    }
     if (hasFetched) fetchLedger(next);
   };
 
-  // A Distribution Value was saved: recompute that row in place. Only Share
-  // Distribution rows have `payments`, so a save that finishes after switching
-  // to Share Capital (same investor ids) changes nothing there.
-  const applyDistributionValue = (id, value) =>
-    setRows((prev) => prev.map((r) => (r._id === id && Array.isArray(r.payments) ? withDistributionValue(r, value) : r)));
-
-  // Share Distribution totals follow the rows, so they update right after an edit
-  const shownTotals = useMemo(
-    () => (tab === "distribution" ? distributionTotals(rows) : totals),
-    [tab, rows, totals]
-  );
+  const applyDistributionValue = (id, monthlyDistributions) =>
+    setInvestors((prev) => prev.map((i) => (i._id === id ? { ...i, monthlyDistributions } : i)));
 
   const toggleRow = (id) =>
     setExpanded((prev) => {
@@ -344,6 +356,7 @@ const InvestorLedgers = () => {
       { label: "Investor Name", value: (r) => r.name || "" },
       { label: "Store/Location", value: (r) => r.storeName || "" },
     ];
+
     const columns = isCapital
       ? [
           { label: "Type", value: (r) => r.type },
@@ -396,7 +409,7 @@ const InvestorLedgers = () => {
               ...base,
               type: "Investor",
               paymentDate: row.lastPaymentDate,
-              distributionValue: row.distributionValue === null || row.distributionValue === undefined ? "" : csvAmount(row.distributionValue),
+              distributionValue: isValueSet(row.distributionValue) ? csvAmount(row.distributionValue) : "",
               capitalPercent: Number(row.capitalPercent) || 0,
               investorProfit: csvAmount(row.investorProfit),
               payment: csvAmount(row.totalPaid),
@@ -415,7 +428,7 @@ const InvestorLedgers = () => {
 
     const totalsRow = isCapital
       ? ["TOTAL", "", "", "", "", csvAmount(totals.totalInvestment), "", "", csvAmount(totals.totalWithdrawn), csvAmount(totals.totalBalance), ""]
-      : ["TOTAL", "", "", "", "", csvAmount(shownTotals.totalDistribution), "", csvAmount(shownTotals.totalProfit), csvAmount(shownTotals.totalPaid), csvAmount(shownTotals.totalBalance), ""];
+      : ["TOTAL", "", "", "", "", csvAmount(totals.totalDistribution), "", csvAmount(totals.totalProfit), csvAmount(totals.totalPaid), csvAmount(totals.totalBalance), ""];
 
     const f = fetchedWith || { dateFrom, dateTo, locCode, investorCode };
     const locName = locations.find((l) => String(l.locCode) === String(f.locCode))?.locName || f.locCode;
@@ -464,6 +477,7 @@ const InvestorLedgers = () => {
             {[
               { id: "capital", label: "Share Capital" },
               { id: "distribution", label: "Share Distribution" },
+              { id: "value", label: "Share Distribution Value" },
             ].map((t) => (
               <button
                 key={t.id}
@@ -479,7 +493,9 @@ const InvestorLedgers = () => {
           </div>
 
           <div className="flex items-center gap-3">
-            <DownloadCsvButton onClick={handleDownloadCsv} disabled={loading || rows.length === 0} height="h-11" />
+            {tab !== "value" && (
+              <DownloadCsvButton onClick={handleDownloadCsv} disabled={loading || rows.length === 0} height="h-11" />
+            )}
             {tab === "capital" && (
               <button
                 type="button"
@@ -493,6 +509,10 @@ const InvestorLedgers = () => {
           </div>
         </div>
 
+        {tab === "value" ? (
+          <DistributionValueEntry investors={investors} investorsLoaded={investorsLoaded} onSaved={applyDistributionValue} />
+        ) : (
+        <>
         {/* Filters */}
         <div className="flex flex-wrap items-end gap-3 sm:gap-4 mb-8">
           <div>
@@ -562,7 +582,7 @@ const InvestorLedgers = () => {
                 </thead>
                 <tbody className="divide-y divide-gray-100 text-[13px] text-gray-700">
                   {loading || rows.length === 0
-                    ? statusRow("Loading investor ledger...", "No withdrawals between the selected From and To dates.")
+                    ? statusRow("Loading investor ledger...", "No investors found for the selected filters. Investors fully cleared before the From date are hidden.")
                     : rows.map((row) => {
                         const isOpen = expanded.has(row._id);
                         return (
@@ -628,16 +648,16 @@ const InvestorLedgers = () => {
                     <th className={th}>Payment Date</th>
                     <th className={`${th} text-left!`}>Investor Details</th>
                     <th className={th}>Store/ Location</th>
-                    <th className={th} title="Amount distributed for this investor in this store. Use the pencil to set it.">Distribution Value</th>
+                    <th className={th} title="Total of the monthly values (Share Distribution Value tab) for every month up to the To date">Distribution Value</th>
                     <th className={th}>Capital (%)</th>
                     <th className={th} title="Distribution Value × Capital %">Investor Profit</th>
                     <th className={th}>Payment</th>
-                    <th className={th} title="Investor Profit − Payment">Balance</th>
+                    <th className={th} title="Investor Profit − all payments up to the To date">Balance</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100 text-[13px] text-gray-700">
                   {loading || rows.length === 0
-                    ? statusRow("Loading share distributions...", "No share distributions found for the selected filters.")
+                    ? statusRow("Loading share distributions...", "No share distributions found for the selected filters. Investors fully cleared before the From date are hidden.")
                     : rows.map((row) => {
                         const isOpen = expanded.has(row._id);
                         return (
@@ -650,7 +670,7 @@ const InvestorLedgers = () => {
                               <td className={`${td} text-left!`}><InvestorCell row={row} /></td>
                               <td className={`${td} font-medium text-gray-900`}>{row.storeName}</td>
                               <td className={`${td} whitespace-nowrap`}>
-                                <DistributionValueCell row={row} onSaved={applyDistributionValue} />
+                                <DistributionValueText value={row.distributionValue} />
                               </td>
                               <td className={`${td} text-gray-800`}>{row.capitalPercent || 0}%</td>
                               <td className={`${td} font-medium text-gray-800`}>{formatCurrency(row.investorProfit)}</td>
@@ -690,11 +710,11 @@ const InvestorLedgers = () => {
                   <tfoot>
                     <tr className="bg-[#F3F4F6] text-gray-900 text-[13px] font-bold border-t border-gray-200">
                       <td className={`${td} text-left! pl-6 uppercase tracking-wider`} colSpan={4}>Total</td>
-                      <td className={td}>{formatCurrency(shownTotals.totalDistribution)}</td>
+                      <td className={td}>{formatCurrency(totals.totalDistribution)}</td>
                       <td className={td}></td>
-                      <td className={td}>{formatCurrency(shownTotals.totalProfit)}</td>
-                      <td className={td}>{formatCurrency(shownTotals.totalPaid)}</td>
-                      <td className={td}>{formatCurrency(shownTotals.totalBalance)}</td>
+                      <td className={td}>{formatCurrency(totals.totalProfit)}</td>
+                      <td className={td}>{formatCurrency(totals.totalPaid)}</td>
+                      <td className={td}>{formatCurrency(totals.totalBalance)}</td>
                     </tr>
                   </tfoot>
                 )}
@@ -702,6 +722,8 @@ const InvestorLedgers = () => {
             )}
           </div>
         </div>
+        </>
+        )}
       </div>
     </div>
   );

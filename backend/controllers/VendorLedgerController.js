@@ -2,6 +2,8 @@ import mongoose from "mongoose";
 import VendorLedger from "../model/VendorLedger.js";
 import Vendor from "../model/Vendor.js";
 import Transaction from "../model/Transaction.js";
+import Bill from "../model/Bill.js";
+import VendorCredit from "../model/VendorCredit.js";
 import {
   ledgerDateMatch,
   INDIRECT_EXPENSE_MATCH,
@@ -13,43 +15,9 @@ import {
 // The "Vendor" and "Vendors" categories in Record Expense → Indirect Expense
 const VENDOR_CATEGORY = /^\s*vendors?\s*$/i;
 
-/**
- * Vendor payments recorded in Record Expense → Indirect Expense (category
- * "Vendor" or "Vendors") whose Ledger Date is between two dates (the payment
- * date for entries saved without one).
- *  - Payments tagged with the vendor's id.
- *  - Older payments saved before the vendor id was stored, matched by vendor name
- *    (Record Expense keeps it in subCategory). Only untagged ones, so a payment is
- *    never counted twice.
- * A missing date leaves that side open. Returns { total, count } with total positive.
- */
-const getVendorPaid = async ({ vendorId, vendorName }, fromDate, toDate) => {
-  const byName = vendorName
-    ? { $or: [{ vendorName: exactName(vendorName) }, { subCategory: exactName(vendorName) }] }
-    : null;
-
-  const match = [];
-  if (mongoose.isValidObjectId(vendorId)) {
-    match.push({ vendorId });
-    if (byName) match.push({ vendorId: null, ...byName });
-  } else if (byName) {
-    match.push(byName);
-  }
-  if (!match.length) return { total: 0, count: 0 };
-
-  const dateMatch = ledgerDateMatch(fromDate, toDate);
-  const query = {
-    type: /^expense$/i,
-    category: VENDOR_CATEGORY,
-    $and: [INDIRECT_EXPENSE_MATCH, { $or: match }, ...(dateMatch ? [dateMatch] : [])],
-  };
-
-  const txns = await Transaction.find(query, { cash: 1, rbl: 1, bank: 1, upi: 1 }).lean();
-  return sumPaid(txns);
-};
-
-// POST /api/vendor-ledgers  → add a new vendor ledger entry (debit only;
-// credit comes from Vendor payments in Record Expense)
+// POST /api/vendor-ledgers  → add a new vendor ledger entry: an amount owed to
+// the vendor. Sent and stored as `debit` (the field predates the standard
+// layout); the ledger shows it as Credit (see getVendorLedgers).
 export const createVendorLedger = async (req, res) => {
   try {
     const {
@@ -76,7 +44,7 @@ export const createVendorLedger = async (req, res) => {
     if (debitNum <= 0) {
       return res.status(400).json({
         success: false,
-        message: "Debit must be greater than 0.",
+        message: "Amount must be greater than 0.",
       });
     }
 
@@ -118,98 +86,224 @@ export const createVendorLedger = async (req, res) => {
   }
 };
 
-// GET /api/vendor-ledgers?DateFrom=&DateTo=&vendorName=  → list entries + totals
+/* ── Vendor ledger (standard layout, from your books) ─────────────────────
+ *  Credit = what you owe the vendor:  bills (Purchase → Bills) and entries typed
+ *           in with New Vendor Ledger (stored in the entry's `debit` field,
+ *           which predates this layout).
+ *  Debit  = what reduces it:          purchase returns (Purchase → Purchase
+ *           Return; one made against a listed bill goes on that bill's row)
+ *           and vendor payments (Record Expense → Indirect Expense,
+ *           category "Vendor" / "Vendors", on their Ledger Date).
+ *  Balance = Credit - Debit, running per vendor in date order.
+ * Drafts and cancelled bills / returns are left out.
+ */
+const INACTIVE_STATUS = /^\s*(draft|cancelled|canceled)\s*$/i;
+
+const dayRange = (DateFrom, DateTo) => {
+  if (!DateFrom && !DateTo) return null;
+  const range = {};
+  if (DateFrom) {
+    const from = new Date(DateFrom);
+    from.setUTCHours(0, 0, 0, 0);
+    range.$gte = from;
+  }
+  if (DateTo) {
+    const to = new Date(DateTo);
+    to.setUTCHours(23, 59, 59, 999);
+    range.$lte = to;
+  }
+  return range;
+};
+
+const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+const RETURN_FIELDS = {
+  vendorName: 1, creditNoteNumber: 1, creditDate: 1, finalTotal: 1, warehouse: 1, branch: 1, locCode: 1,
+  billId: 1, billNumber: 1, createdAt: 1,
+};
+
+// Order of rows on the same day: what is owed first, then what reduces it
+const TYPE_ORDER = { entry: 0, bill: 1, return: 2, payment: 3 };
+
+// GET /api/vendor-ledgers?DateFrom=&DateTo=&vendorName=&locCode=  → rows + totals
 export const getVendorLedgers = async (req, res) => {
   try {
     const { DateFrom, DateTo, vendorName, locCode } = req.query;
-    const query = {};
+    const range = dayRange(DateFrom, DateTo);
+    const byVendor = vendorName && vendorName !== "all" ? exactName(vendorName) : null;
+    const byLoc = locCode && locCode !== "all" ? String(locCode) : null;
 
-    if (DateFrom || DateTo) {
-      query.date = {};
-      if (DateFrom) {
-        const from = new Date(DateFrom);
-        from.setUTCHours(0, 0, 0, 0);
-        query.date.$gte = from;
-      }
-      if (DateTo) {
-        const to = new Date(DateTo);
-        to.setUTCHours(23, 59, 59, 999);
-        query.date.$lte = to;
-      }
-    }
-
-    if (vendorName && vendorName !== "all") {
-      query.vendorName = exactName(vendorName);
-    }
-
-    if (locCode && locCode !== "all") {
-      query.locCode = String(locCode);
-    }
-
-    const rawLedgers = await VendorLedger.find(query).sort({ date: 1, createdAt: 1 }).lean();
-
-    // Entries typed in before vendors were picked from the list may have no
-    // vendorId: look it up by name so all of a vendor's entries are matched together.
-    const untaggedNames = [
-      ...new Set(
-        rawLedgers
-          .filter((l) => !mongoose.isValidObjectId(l.vendorId) && l.vendorName)
-          .map((l) => nameKey(l.vendorName))
-      ),
-    ];
-    const idByName = new Map();
-    if (untaggedNames.length) {
-      const found = await Vendor.find(
-        { displayName: { $in: untaggedNames.map(exactName) } },
-        { displayName: 1 }
-      ).lean();
-      found.forEach((v) => idByName.set(nameKey(v.displayName), String(v._id)));
-    }
-
-    const rows = rawLedgers.map((item) => {
-      const vendorId = mongoose.isValidObjectId(item.vendorId)
-        ? String(item.vendorId)
-        : idByName.get(nameKey(item.vendorName)) || "";
-      const owner = vendorId ? `id:${vendorId}` : `name:${nameKey(item.vendorName)}`;
-      return { item, vendorId, owner };
+    const common = (dateField) => ({
+      ...(range ? { [dateField]: range } : {}),
+      ...(byVendor ? { vendorName: byVendor } : {}),
+      ...(byLoc ? { locCode: byLoc } : {}),
     });
 
-    // Credit = only the Vendor payments (Record Expense) for this vendor in the
-    // selected period. If a vendor has more than one entry in the period, the
-    // payments go on the first entry only, so they are not counted twice.
-    const firstRowByOwner = new Map();
-    rows.forEach((row) => {
-      if (!firstRowByOwner.has(row.owner)) firstRowByOwner.set(row.owner, row);
+    const paymentQuery = {
+      type: /^expense$/i,
+      category: VENDOR_CATEGORY,
+      $and: [INDIRECT_EXPENSE_MATCH, ...(range ? [ledgerDateMatch(DateFrom, DateTo)] : [])],
+      ...(byLoc ? { locCode: byLoc } : {}),
+    };
+
+    const [entries, bills, returns, payments] = await Promise.all([
+      VendorLedger.find(common("date")).lean(),
+      Bill.find(
+        { ...common("billDate"), status: { $not: INACTIVE_STATUS } },
+        { vendorName: 1, billNumber: 1, billDate: 1, dueDate: 1, finalTotal: 1, warehouse: 1, branch: 1, locCode: 1, status: 1, createdAt: 1 }
+      ).lean(),
+      VendorCredit.find(
+        { ...common("creditDate"), status: { $not: INACTIVE_STATUS } },
+        RETURN_FIELDS
+      ).lean(),
+      Transaction.find(paymentQuery, {
+        date: 1, periodDate: 1, cash: 1, rbl: 1, bank: 1, upi: 1, remark: 1, invoiceNo: 1,
+        vendorId: 1, vendorName: 1, subCategory: 1, locCode: 1, createdAt: 1,
+      }).lean(),
+    ]);
+
+    // Returns made against a bill listed here go on that bill's row, in Debit:
+    // the ones in the date range plus any others for that bill dated up to the
+    // To date. Other returns in the range keep their own row.
+    const billIds = bills.map((b) => String(b._id));
+    const seen = new Set(returns.map((r) => String(r._id)));
+    const extraReturns = billIds.length
+      ? (
+          await VendorCredit.find(
+            {
+              billId: { $in: billIds },
+              status: { $not: INACTIVE_STATUS },
+              ...(range?.$lte ? { creditDate: { $lte: range.$lte } } : {}),
+            },
+            RETURN_FIELDS
+          ).lean()
+        ).filter((r) => !seen.has(String(r._id)))
+      : [];
+    const returnsByBill = new Map();
+    const looseReturns = [];
+    [...returns, ...extraReturns].forEach((r) => {
+      const key = r.billId ? String(r.billId) : "";
+      if (key && billIds.includes(key)) {
+        if (!returnsByBill.has(key)) returnsByBill.set(key, []);
+        returnsByBill.get(key).push(r);
+      } else if (seen.has(String(r._id))) {
+        looseReturns.push(r); // not tied to a bill shown here: its own row
+      }
     });
-    const paidByOwner = new Map(
-      await Promise.all(
-        [...firstRowByOwner.entries()].map(async ([owner, row]) => [
-          owner,
-          await getVendorPaid({ vendorId: row.vendorId, vendorName: row.item.vendorName }, DateFrom, DateTo),
-        ])
-      )
+
+    // Payments name their vendor by id (newer) or by name (older ones)
+    const vendorIds = [...new Set(payments.filter((t) => t.vendorId).map((t) => String(t.vendorId)))];
+    const nameById = new Map(
+      vendorIds.length
+        ? (await Vendor.find({ _id: { $in: vendorIds } }, { displayName: 1 }).lean()).map((v) => [String(v._id), v.displayName])
+        : []
     );
 
-    const ledgers = rows.map((row) => {
-      const paid = firstRowByOwner.get(row.owner) === row
-        ? paidByOwner.get(row.owner)
-        : { total: 0, count: 0 };
-      const debit = Number(row.item.debit) || 0;
-      return {
-        ...row.item,
-        credit: paid.total,
-        paymentCount: paid.count,
-        balance: debit - paid.total,
-      };
+    const rows = [
+      ...entries.map((e) => ({
+        _id: String(e._id),
+        type: "entry",
+        date: e.date,
+        vendorName: e.vendorName,
+        storeName: e.storeName || "",
+        locCode: e.locCode || "",
+        reference: e.reference || "",
+        dueDate: e.dueDate || null,
+        debit: 0,
+        credit: round2(e.debit),
+        remarks: e.remarks || "",
+        createdAt: e.createdAt,
+      })),
+      ...bills.map((b) => {
+        const billReturns = returnsByBill.get(String(b._id)) || [];
+        return {
+          _id: `bill-${b._id}`,
+          sourceId: String(b._id),
+          type: "bill",
+          date: b.billDate,
+          vendorName: b.vendorName,
+          storeName: b.warehouse || b.branch || "",
+          locCode: b.locCode || "",
+          reference: b.billNumber || "",
+          dueDate: b.dueDate || null,
+          // Purchase returns made against this bill
+          debit: round2(billReturns.reduce((acc, r) => acc + (Number(r.finalTotal) || 0), 0)),
+          credit: round2(b.finalTotal),
+          returns: billReturns.map((r) => ({
+            _id: String(r._id),
+            creditNoteNumber: r.creditNoteNumber || "",
+            date: r.creditDate,
+            amount: round2(r.finalTotal),
+          })),
+          remarks: billReturns.length
+            ? `Returned: ${billReturns.map((r) => r.creditNoteNumber).filter(Boolean).join(", ")}`
+            : "",
+          createdAt: b.createdAt,
+        };
+      }),
+      ...looseReturns.map((r) => ({
+        _id: `return-${r._id}`,
+        sourceId: String(r._id),
+        type: "return",
+        date: r.creditDate,
+        vendorName: r.vendorName,
+        storeName: r.warehouse || r.branch || "",
+        locCode: r.locCode || "",
+        reference: r.creditNoteNumber || "",
+        billNumber: r.billNumber || "",
+        dueDate: null,
+        debit: round2(r.finalTotal),
+        credit: 0,
+        remarks: r.billNumber ? `Returned against bill ${r.billNumber}` : "",
+        createdAt: r.createdAt,
+      })),
+      ...payments.map((t) => ({
+        _id: `payment-${t._id}`,
+        sourceId: String(t._id),
+        type: "payment",
+        date: t.periodDate || t.date,
+        vendorName: (t.vendorId && nameById.get(String(t.vendorId))) || t.vendorName || t.subCategory || "",
+        storeName: "",
+        locCode: t.locCode || "",
+        reference: t.invoiceNo || "",
+        dueDate: null,
+        debit: sumPaid([t]).total,
+        credit: 0,
+        remarks: String(t.remark || "").replace(/^\s*\[(in)?direct\]\s*/i, ""),
+        createdAt: t.createdAt,
+      })),
+    ]
+      .map((r) => ({ ...r, vendorName: String(r.vendorName || "").trim(), storeName: String(r.storeName || "").trim() }))
+      .filter((r) => !byVendor || byVendor.test(r.vendorName));
+
+    // Payments have no store name: use the one other rows give that location
+    const storeByLoc = new Map();
+    rows.forEach((r) => r.locCode && r.storeName && !storeByLoc.has(r.locCode) && storeByLoc.set(r.locCode, r.storeName));
+    rows.forEach((r) => {
+      if (!r.storeName && r.locCode) r.storeName = storeByLoc.get(r.locCode) || "";
+    });
+
+    rows.sort(
+      (a, b) =>
+        new Date(a.date) - new Date(b.date) ||
+        TYPE_ORDER[a.type] - TYPE_ORDER[b.type] ||
+        new Date(a.createdAt || 0) - new Date(b.createdAt || 0)
+    );
+
+    // Running balance per vendor
+    const running = new Map();
+    const ledgers = rows.map((r) => {
+      const key = nameKey(r.vendorName);
+      const balance = round2((running.get(key) || 0) + r.credit - r.debit);
+      running.set(key, balance);
+      return { ...r, balance };
     });
 
     const totals = ledgers.reduce(
-      (acc, item) => {
-        const d = Number(item.debit) || 0;
-        const c = Number(item.credit) || 0;
-        acc.totalDebit += d;
-        acc.totalCredit += c;
-        acc.totalBalance += d - c;
+      (acc, r) => {
+        acc.totalDebit = round2(acc.totalDebit + r.debit);
+        acc.totalCredit = round2(acc.totalCredit + r.credit);
+        acc.totalBalance = round2(acc.totalCredit - acc.totalDebit);
         return acc;
       },
       { totalDebit: 0, totalCredit: 0, totalBalance: 0 }
