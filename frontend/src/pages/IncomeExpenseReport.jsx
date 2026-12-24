@@ -246,24 +246,45 @@ export default function IncomeExpenseReport() {
   // { locCode, cash, rbl, bank, upi, found }, all read the way Day Book does
   const [openingBalances, setOpeningBalances] = useState([]);
   const [openingDate, setOpeningDate] = useState("");
-  // Bank given to each store when it was created (Add / Edit Store): { [locCode]: bankName }
+  // Bank & store type given to each store when created / edited: { [locCode]: ... }
   const [storeBanks, setStoreBanks] = useState({});
+  const [storeTypes, setStoreTypes] = useState({});
+  const [dynamicStores, setDynamicStores] = useState([]);
 
   useEffect(() => {
     const API = baseUrl?.baseUrl?.replace(/\/$/, "") || "http://localhost:7000";
+    const staticCodes = new Set(STORE_LIST.map((s) => s.locCode));
     fetch(`${API}/user/getAllUsers`)
       .then((r) => (r.ok ? r.json() : {}))
       .then((data) => {
-        // Several users can share a store's locCode: take the first one that has a bank set
-        const map = {};
+        // Several users can share a store's locCode: take the first one that has bank / storeType set
+        const bankMap = {};
+        const typeMap = {};
+        const extraStoresMap = new Map();
         (data?.users || []).forEach((u) => {
           const lc = String(u?.locCode ?? "").trim();
+          if (!lc) return;
           const bank = String(u?.bankName ?? "").trim();
-          if (lc && bank && !map[lc]) map[lc] = bank;
+          if (bank && !bankMap[lc]) bankMap[lc] = bank;
+
+          const sType = String(u?.storeType ?? "").trim().toLowerCase();
+          if ((sType === "direct" || sType === "franchise") && !typeMap[lc]) {
+            typeMap[lc] = sType;
+          }
+
+          // Include newly added stores not in static STORE_LIST
+          const role = String(u?.role ?? "").trim().toLowerCase();
+          const isNonStoreRole = ["cluster_manager", "superadmin", "financial_head"].includes(role);
+          const name = String(u?.storeName || u?.username || "").trim();
+          if (!staticCodes.has(lc) && !extraStoresMap.has(lc) && name && (sType || !isNonStoreRole)) {
+            extraStoresMap.set(lc, { locName: name, locCode: lc });
+          }
         });
-        setStoreBanks(map);
+        setStoreBanks(bankMap);
+        setStoreTypes(typeMap);
+        setDynamicStores(Array.from(extraStoresMap.values()));
       })
-      .catch((err) => console.warn("Opening balance: could not load store bank names:", err));
+      .catch((err) => console.warn("Could not load store metadata:", err));
   }, []);
 
   const [loading, setLoading] = useState(false);
@@ -292,17 +313,41 @@ export default function IncomeExpenseReport() {
   }, []);
 
   const DEPT_LOC_CODES = ["759", "102", "101", "858", "103"];
+  const DEFAULT_FRANCHISE_LOC_CODES = ["706", "703"]; // G-Chavakkad (706), G-Perumbavoor (703)
+  const allStoresList = useMemo(
+    () => [...STORE_LIST, ...dynamicStores],
+    [dynamicStores]
+  );
   const ALL_LOC_CODES = isClusterManager
     ? clusterAllowedLocCodes
-    : STORE_LIST.map(s => s.locCode);
+    : allStoresList.map(s => s.locCode);
+
+  const isFranchiseLoc = (code) => {
+    const explicit = storeTypes[code];
+    if (explicit === "franchise") return true;
+    if (explicit === "direct") return false;
+    return DEFAULT_FRANCHISE_LOC_CODES.includes(code);
+  };
+
   // Choices in the Store / Department filter
   const storeOptions = isClusterManager
-    ? STORE_LIST.filter((s) => clusterAllowedLocCodes.includes(s.locCode) && !DEPT_LOC_CODES.includes(s.locCode))
-    : STORE_LIST.filter((s) => !DEPT_LOC_CODES.includes(s.locCode));
+    ? allStoresList.filter((s) => clusterAllowedLocCodes.includes(s.locCode) && !DEPT_LOC_CODES.includes(s.locCode))
+    : allStoresList.filter((s) => !DEPT_LOC_CODES.includes(s.locCode));
+  const franchiseOptions = storeOptions
+    .filter((s) => isFranchiseLoc(s.locCode))
+    .sort((a, b) => {
+      const ia = DEFAULT_FRANCHISE_LOC_CODES.indexOf(a.locCode);
+      const ib = DEFAULT_FRANCHISE_LOC_CODES.indexOf(b.locCode);
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return a.locName.localeCompare(b.locName);
+    });
   const deptOptions = (isAdmin || isSuperAdmin || isFinancialHead)
-    ? STORE_LIST.filter((s) => DEPT_LOC_CODES.includes(s.locCode))
+    ? allStoresList.filter((s) => DEPT_LOC_CODES.includes(s.locCode))
     : [];
   const storeOptionCodes = storeOptions.map((s) => s.locCode);
+  const franchiseOptionCodes = franchiseOptions.map((s) => s.locCode);
   const deptOptionCodes = deptOptions.map((s) => s.locCode);
   // Stores split into direct and franchise (data/storeGroups.js)
   const directOptions = storeOptions.filter((s) => !isFranchise(s.locCode));
@@ -317,7 +362,7 @@ export default function IncomeExpenseReport() {
   const toggleStoreCode = (code) =>
     setSelectedStores((prev) => (prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]));
 
-  // Ticks or unticks a whole group (Stores / Departments)
+  // Ticks or unticks a whole group (Stores / Franchise / Departments)
   const toggleStoreGroup = (codes) =>
     setSelectedStores((prev) =>
       codes.every((c) => prev.includes(c))
@@ -325,15 +370,21 @@ export default function IncomeExpenseReport() {
         : [...prev, ...codes.filter((c) => !prev.includes(c))]
     );
 
-  const storeName = (code) => STORE_LIST.find((s) => s.locCode === code)?.locName || code;
+  const storeName = (code) => allStoresList.find((s) => s.locCode === code)?.locName || code;
 
   // Short text for the dropdown button
   const getStoreSelectionLabel = () => {
     if (selectedStores.length === 0) return allChoiceLabel;
+<<<<<<< HEAD
     if (sameCodes(selectedStores, storeOptionCodes)) return isClusterManager ? "All My Stores" : "All Stores";
     if (directOptionCodes.length && sameCodes(selectedStores, directOptionCodes)) return "Direct Stores";
     if (franchiseOptionCodes.length && sameCodes(selectedStores, franchiseOptionCodes)) return "Franchise Stores";
     if (deptOptionCodes.length && sameCodes(selectedStores, deptOptionCodes)) return "Departments";
+=======
+    if (storeOptionCodes.length && sameCodes(selectedStores, storeOptionCodes)) return isClusterManager ? "All My Stores" : "All Stores";
+    if (franchiseOptionCodes.length && sameCodes(selectedStores, franchiseOptionCodes)) return "All Franchise";
+    if (deptOptionCodes.length && sameCodes(selectedStores, deptOptionCodes)) return "All Departments";
+>>>>>>> 0ffdb8457b6ba65baae1debfc3025153e8d88be8
     if (selectedStores.length === 1) return storeName(selectedStores[0]);
     return `${selectedStores.length} selected`;
   };
@@ -725,7 +776,7 @@ export default function IncomeExpenseReport() {
     } finally {
       setLoading(false);
     }
-  }, [fromDate, toDate, selectedStores]);
+  }, [fromDate, toDate, selectedStores, allStoresList]);
 
   // Group: category -> subCategory -> { transactions, totals }
   const buildGrouped = (rows) => {
@@ -781,6 +832,21 @@ export default function IncomeExpenseReport() {
   const cashToBankTotal = cashToBankTotals.cash + cashToBankTotals.rbl + cashToBankTotals.bank + cashToBankTotals.upi;
   const bankToCashTotal = bankToCashTotals.cash + bankToCashTotals.rbl + bankToCashTotals.bank + bankToCashTotals.upi;
 
+  // Opening balance of the fetched stores (one store: its own; several / all: the sum)
+  const openingTotals = openingBalances.reduce(
+    (s, o) => ({ cash: s.cash + o.cash, rbl: s.rbl + o.rbl, bank: s.bank + o.bank, upi: s.upi + o.upi }),
+    { cash: 0, rbl: 0, bank: 0, upi: 0 }
+  );
+  const openingTotal = openingTotals.cash + openingTotals.rbl + openingTotals.bank + openingTotals.upi;
+
+  const totalIncomeCardTotals = {
+    cash: incTotals.cash + openingTotals.cash,
+    rbl: incTotals.rbl + openingTotals.rbl,
+    bank: incTotals.bank + openingTotals.bank,
+    upi: incTotals.upi + openingTotals.upi
+  };
+  const totalIncomeCardTotal = incTotal + openingTotal;
+
   const retAndBankCashTotals = {
     cash: retTotals.cash + bankToCashTotals.cash,
     rbl: retTotals.rbl + bankToCashTotals.rbl,
@@ -790,12 +856,12 @@ export default function IncomeExpenseReport() {
   const retAndBankCashTotal = retTotal + bankToCashTotal;
 
   const grandTotalIncomeTotals = {
-    cash: incTotals.cash + retTotals.cash + bankToCashTotals.cash,
-    rbl: incTotals.rbl + retTotals.rbl + bankToCashTotals.rbl,
-    bank: incTotals.bank + retTotals.bank + bankToCashTotals.bank,
-    upi: incTotals.upi + retTotals.upi + bankToCashTotals.upi
+    cash: incTotals.cash + openingTotals.cash + retTotals.cash + bankToCashTotals.cash,
+    rbl: incTotals.rbl + openingTotals.rbl + retTotals.rbl + bankToCashTotals.rbl,
+    bank: incTotals.bank + openingTotals.bank + retTotals.bank + bankToCashTotals.bank,
+    upi: incTotals.upi + openingTotals.upi + retTotals.upi + bankToCashTotals.upi
   };
-  const grandTotalIncome = incTotal + retTotal + bankToCashTotal;
+  const grandTotalIncome = incTotal + openingTotal + retTotal + bankToCashTotal;
 
   const holdedAndCashBankTotals = {
     cash: holdedSecTotals.cash + cashToBankTotals.cash,
@@ -813,12 +879,12 @@ export default function IncomeExpenseReport() {
   };
   const grandTotalExpense = expTotal + holdedSecTotal + cashToBankTotal;
 
-  // 1. Top Card: Net Difference between Income TOTAL (incTotals) and Expense TOTAL (expTotals)
-  const topNetCash = incTotals.cash + expTotals.cash;
-  const topNetRbl = incTotals.rbl + expTotals.rbl;
-  const topNetBank = incTotals.bank + expTotals.bank;
-  const topNetUpi = incTotals.upi + expTotals.upi;
-  const topNetTotal = incTotal + expTotal;
+  // 1. Top Card: Net Difference between Total Income (with Opening Balance) and Expense TOTAL (expTotals)
+  const topNetCash = totalIncomeCardTotals.cash + expTotals.cash;
+  const topNetRbl = totalIncomeCardTotals.rbl + expTotals.rbl;
+  const topNetBank = totalIncomeCardTotals.bank + expTotals.bank;
+  const topNetUpi = totalIncomeCardTotals.upi + expTotals.upi;
+  const topNetTotal = totalIncomeCardTotal + expTotal;
 
   // 2. Table Footer: Net Difference Total between TOTAL INCOME (grandTotalIncome) and TOTAL EXPENSES (grandTotalExpense)
   const tableNetCash = grandTotalIncomeTotals.cash + grandTotalExpenseTotals.cash;
@@ -860,7 +926,7 @@ export default function IncomeExpenseReport() {
   const toggleExpand = (key) => setExpanded(p => ({ ...p, [key]: !p[key] }));
 
   const getBranchName = (lc) => {
-    const store = STORE_LIST.find(s => s.locCode === String(lc) || s.locName.toLowerCase() === String(lc).toLowerCase());
+    const store = allStoresList.find(s => s.locCode === String(lc) || s.locName.toLowerCase() === String(lc).toLowerCase());
     return store ? store.locName : (lc || "-");
   };
 
@@ -869,13 +935,6 @@ export default function IncomeExpenseReport() {
 
   // "Bank + UPI" column: the Card (bank) and UPI amounts added together
   const bankUpi = (o) => (Number(o?.bank) || 0) + (Number(o?.upi) || 0);
-
-  // Opening balance of the fetched stores (one store: its own; several / all: the sum)
-  const openingTotals = openingBalances.reduce(
-    (s, o) => ({ cash: s.cash + o.cash, rbl: s.rbl + o.rbl, bank: s.bank + o.bank, upi: s.upi + o.upi }),
-    { cash: 0, rbl: 0, bank: 0, upi: 0 }
-  );
-  const openingTotal = openingTotals.cash + openingTotals.rbl + openingTotals.bank + openingTotals.upi;
 
   // Opening "Cash" lines: each store's cash, largest first
   const openingCashByStore = [...openingBalances].sort((a, b) => b.cash - a.cash);
@@ -1067,13 +1126,13 @@ export default function IncomeExpenseReport() {
       <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 20px;">
         <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px;">
           <div style="font-size: 11px; font-weight: 700; color: #475569; text-transform: uppercase;">Total Income</div>
-          <div style="font-size: 18px; font-weight: 800; color: #0f172a; margin: 4px 0 8px 0;">${fmt(incTotal)}</div>
+          <div style="font-size: 18px; font-weight: 800; color: #0f172a; margin: 4px 0 8px 0;">${fmt(totalIncomeCardTotal)}</div>
           <div style="font-size: 10px; color: #64748b; border-top: 1px solid #f1f5f9; padding-top: 6px;">
-            <div>Cash: <strong>${fmt(incTotals.cash)}</strong></div>
-            <div>Razorpay: <strong>${fmt(incTotals.rbl)}</strong></div>
-            <div>Card: <strong>${fmt(incTotals.bank)}</strong></div>
-            <div>UPI: <strong>${fmt(incTotals.upi)}</strong></div>
-            <div>Bank + UPI: <strong>${fmt(bankUpi(incTotals))}</strong></div>
+            <div>Cash: <strong>${fmt(totalIncomeCardTotals.cash)}</strong></div>
+            <div>Razorpay: <strong>${fmt(totalIncomeCardTotals.rbl)}</strong></div>
+            <div>Card: <strong>${fmt(totalIncomeCardTotals.bank)}</strong></div>
+            <div>UPI: <strong>${fmt(totalIncomeCardTotals.upi)}</strong></div>
+            <div>Bank + UPI: <strong>${fmt(bankUpi(totalIncomeCardTotals))}</strong></div>
           </div>
         </div>
 
@@ -1603,12 +1662,18 @@ export default function IncomeExpenseReport() {
                       <span className="text-xs font-semibold text-gray-800">{allChoiceLabel}</span>
                     </label>
 
+<<<<<<< HEAD
                     {/* Direct Stores */}
                     {directOptions.length > 0 && (
+=======
+                    {/* Stores */}
+                    {storeOptions.length > 0 && (
+>>>>>>> 0ffdb8457b6ba65baae1debfc3025153e8d88be8
                       <>
                         <label className="flex items-center gap-2 px-3 py-2 bg-gray-50 hover:bg-gray-100 cursor-pointer border-b border-gray-100">
                           <input
                             type="checkbox"
+<<<<<<< HEAD
                             checked={hasAllCodes(directOptionCodes)}
                             onChange={() => toggleStoreGroup(directOptionCodes)}
                             className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer"
@@ -1616,6 +1681,17 @@ export default function IncomeExpenseReport() {
                           <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">Direct Stores</span>
                         </label>
                         {directOptions.map((s) => (
+=======
+                            checked={hasAllCodes(storeOptionCodes)}
+                            onChange={() => toggleStoreGroup(storeOptionCodes)}
+                            className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer"
+                          />
+                          <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">
+                            {isClusterManager ? "My Stores" : "All Stores"}
+                          </span>
+                        </label>
+                        {storeOptions.map((s) => (
+>>>>>>> 0ffdb8457b6ba65baae1debfc3025153e8d88be8
                           <label key={s.locCode} className="flex items-center gap-2 pl-6 pr-3 py-2 hover:bg-gray-50 cursor-pointer border-b border-gray-100">
                             <input
                               type="checkbox"
@@ -1629,7 +1705,11 @@ export default function IncomeExpenseReport() {
                       </>
                     )}
 
+<<<<<<< HEAD
                     {/* Franchise Stores */}
+=======
+                    {/* Franchise */}
+>>>>>>> 0ffdb8457b6ba65baae1debfc3025153e8d88be8
                     {franchiseOptions.length > 0 && (
                       <>
                         <label className="flex items-center gap-2 px-3 py-2 bg-gray-50 hover:bg-gray-100 cursor-pointer border-b border-gray-100">
@@ -1639,10 +1719,17 @@ export default function IncomeExpenseReport() {
                             onChange={() => toggleStoreGroup(franchiseOptionCodes)}
                             className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer"
                           />
+<<<<<<< HEAD
                           <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">Franchise Stores</span>
                         </label>
                         {franchiseOptions.map((s) => (
                           <label key={s.locCode} className="flex items-center gap-2 pl-6 pr-3 py-2 hover:bg-gray-50 cursor-pointer border-b border-gray-100">
+=======
+                          <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">All Franchise</span>
+                        </label>
+                        {franchiseOptions.map((s) => (
+                          <label key={`franchise-${s.locCode}`} className="flex items-center gap-2 pl-6 pr-3 py-2 hover:bg-gray-50 cursor-pointer border-b border-gray-100">
+>>>>>>> 0ffdb8457b6ba65baae1debfc3025153e8d88be8
                             <input
                               type="checkbox"
                               checked={selectedStores.includes(s.locCode)}
@@ -1763,29 +1850,29 @@ export default function IncomeExpenseReport() {
                     <TrendingUp size={20} />
                   </div>
                 </div>
-                <h3 className="text-[32px] leading-none font-bold text-gray-900 mb-5">{fmt(incTotal)}</h3>
+                <h3 className="text-[32px] leading-none font-bold text-gray-900 mb-5">{fmt(totalIncomeCardTotal)}</h3>
               </div>
               <div className="border-t border-gray-100 pt-3">
                 <div className="space-y-2">
                   <div className="flex justify-between text-[13px] text-gray-500">
                     <span>Cash :</span>
-                    <strong className="text-gray-800">{fmt(incTotals.cash)}</strong>
+                    <strong className="text-gray-800">{fmt(totalIncomeCardTotals.cash)}</strong>
                   </div>
                   <div className="flex justify-between text-[13px] text-gray-500">
                     <span>Razorpay :</span>
-                    <strong className="text-gray-800">{fmt(incTotals.rbl)}</strong>
+                    <strong className="text-gray-800">{fmt(totalIncomeCardTotals.rbl)}</strong>
                   </div>
                   <div className="flex justify-between text-[13px] text-gray-500">
                     <span>Card :</span>
-                    <strong className="text-gray-800">{fmt(incTotals.bank)}</strong>
+                    <strong className="text-gray-800">{fmt(totalIncomeCardTotals.bank)}</strong>
                   </div>
                   <div className="flex justify-between text-[13px] text-gray-500">
                     <span>UPI :</span>
-                    <strong className="text-gray-800">{fmt(incTotals.upi)}</strong>
+                    <strong className="text-gray-800">{fmt(totalIncomeCardTotals.upi)}</strong>
                   </div>
                   <div className="flex justify-between text-[13px] text-gray-500">
                     <span>Bank + UPI :</span>
-                    <strong className="text-gray-800">{fmt(bankUpi(incTotals))}</strong>
+                    <strong className="text-gray-800">{fmt(bankUpi(totalIncomeCardTotals))}</strong>
                   </div>
                 </div>
               </div>
@@ -2100,7 +2187,7 @@ export default function IncomeExpenseReport() {
                         <tr
                           className={`bg-[#eef4ff] text-gray-900 border-t border-[#dbe7ff] ${canExpand ? "cursor-pointer hover:bg-[#e3edff]" : ""}`}
                           onClick={canExpand ? () => toggleExpand("OPENING") : undefined}
-                          title={`${isOpen ? "Click to hide" : "Click to see"} the opening Cash and Bank. Cash / Razorpay: the saved closing of ${openingDateLabel || "the day before From Date"} (as Day Book / Financial Summary). Bank + UPI: the bank and UPI that came in that day, added together (Day Book's Bank + UPI totals). Not included in the totals.`}
+                          title={`${isOpen ? "Click to hide" : "Click to see"} the opening Cash and Bank. Cash / Razorpay: the saved closing of ${openingDateLabel || "the day before From Date"} (as Day Book / Financial Summary). Bank + UPI: the bank and UPI that came in that day, added together (Day Book's Bank + UPI totals). Included in Total Income and Net Difference.`}
                         >
                           <td className="px-4 py-3 text-center w-12">
                             {canExpand && (isOpen

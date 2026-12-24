@@ -1,9 +1,15 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { Users, Plus, ChevronRight, ChevronDown, ChevronLeft, Pencil, Trash2, Mail, Phone, MapPin, ShieldCheck, Eye, Landmark } from "lucide-react";
+import { Users, Plus, ChevronRight, ChevronDown, ChevronLeft, Pencil, Trash2, Mail, Phone, MapPin, ShieldCheck, Eye, Landmark, Store } from "lucide-react";
 import baseUrl from "../api/api";
 import { useSidebar } from "../hooks/useSidebar.js";
 import BankAccountPicker from "../components/BankAccountPicker.jsx";
+import SearchableSelect from "../components/SearchableSelect.jsx";
+
+const STORE_TYPE_OPTIONS = [
+    { value: "direct", label: "Direct Store" },
+    { value: "franchise", label: "Franchise Store" },
+];
 
 const ROLE_GROUPS = [
     { key: "admin",           label: "ADMIN" },
@@ -61,6 +67,7 @@ const ExistingUsers = () => {
     const [editPhone, setEditPhone] = useState("");
     const [editGst, setEditGst] = useState("");
     const [editBankName, setEditBankName] = useState("");
+    const [editStoreType, setEditStoreType] = useState("");
     const [editLocCode, setEditLocCode] = useState("");
     const [editAddress, setEditAddress] = useState("");
     const [editPower, setEditPower] = useState("normal");
@@ -118,6 +125,7 @@ const ExistingUsers = () => {
         setEditPhone(user.phone || "");
         setEditGst(user.gst || "");
         setEditBankName(user.bankName || "");
+        setEditStoreType(user.storeType || "");
         setEditLocCode(user.locCode || "");
         setEditAddress(user.address || "");
         setEditPower(user.power);
@@ -147,6 +155,7 @@ const ExistingUsers = () => {
                 phone: editPhone,
                 gst: editGst,
                 bankName: editBankName.trim(),
+                storeType: editStoreType,
                 locCode: editLocCode,
                 address: editAddress,
                 power: editPower,
@@ -496,12 +505,23 @@ const ExistingUsers = () => {
                                     <BankAccountPicker value={editBankName} onChange={setEditBankName} />
                                 </div>
                                 <div>
-                                    <label className="block text-xs font-semibold text-gray-600 uppercase mb-1.5">Store Address</label>
-                                    <textarea value={editAddress} onChange={(e) => setEditAddress(e.target.value)}
-                                        placeholder="Address"
-                                        rows="2"
-                                        className="w-full px-3 py-2.5 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-purple-500 resize-none" />
+                                    <label className="block text-xs font-semibold text-gray-600 uppercase mb-1.5">Store Type</label>
+                                    <SearchableSelect
+                                        value={editStoreType}
+                                        onChange={setEditStoreType}
+                                        options={STORE_TYPE_OPTIONS}
+                                        placeholder="Select Store Type"
+                                        searchPlaceholder="Search store type..."
+                                        icon={Store}
+                                    />
                                 </div>
+                            </div>
+                            <div>
+                                <label className="block text-xs font-semibold text-gray-600 uppercase mb-1.5">Store Address</label>
+                                <textarea value={editAddress} onChange={(e) => setEditAddress(e.target.value)}
+                                    placeholder="Address"
+                                    rows="2"
+                                    className="w-full px-3 py-2.5 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-purple-500 resize-none" />
                             </div>
 
                             {editRole === "cluster_manager" && (

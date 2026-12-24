@@ -4,6 +4,12 @@ import { Store } from "lucide-react";
 import baseUrl from "../api/api";
 import { useSidebar } from "../hooks/useSidebar.js";
 import BankAccountPicker from "../components/BankAccountPicker.jsx";
+import SearchableSelect from "../components/SearchableSelect.jsx";
+
+const STORE_TYPE_OPTIONS = [
+    { value: "direct", label: "Direct Store" },
+    { value: "franchise", label: "Franchise Store" },
+];
 
 const AddNewStore = () => {
     const isSidebarOpen = useSidebar();
@@ -16,6 +22,7 @@ const AddNewStore = () => {
     const [phone, setPhone] = useState("");
     const [gst, setGst] = useState("");
     const [bankName, setBankName] = useState("");
+    const [storeType, setStoreType] = useState("direct");
     const [power, setPower] = useState("normal");
     const [role, setRole] = useState("");
     const [allowedLocCodes, setAllowedLocCodes] = useState([]);
@@ -81,6 +88,11 @@ const AddNewStore = () => {
             return;
         }
 
+        if (!storeType) {
+            alert("Please select a store type.");
+            return;
+        }
+
         if (!password) {
             alert("Password is required for new stores.");
             return;
@@ -110,6 +122,7 @@ const AddNewStore = () => {
             phone,
             gst,
             bankName: bankName.trim(),
+            storeType,
             power,
             role: role || undefined,
             allowedLocCodes: role === "cluster_manager" ? allowedLocCodes : [],
@@ -143,6 +156,7 @@ const AddNewStore = () => {
                 setPhone("");
                 setGst("");
                 setBankName("");
+                setStoreType("direct");
                 setPower("normal");
                 setRole("");
                 setAllowedLocCodes([]);
@@ -175,8 +189,8 @@ const AddNewStore = () => {
             {/* Form Section */}
             <div className="bg-white px-8 py-8">
                 <form onSubmit={handleSubmit} className="space-y-8">
-                    {/* Row 1: Store Name & Bank Name */}
-                    <div className="grid grid-cols-2 gap-8">
+                    {/* Row 1: Store Name, Store Type & Bank Name */}
+                    <div className="grid grid-cols-3 gap-8">
                         <div>
                             <label className="block mb-2 text-sm font-medium text-gray-600 uppercase">
                                 Store Name *
@@ -188,6 +202,20 @@ const AddNewStore = () => {
                                 placeholder="e.g., G.MG Road"
                                 className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent outline-none"
                                 required
+                            />
+                        </div>
+
+                        <div>
+                            <label className="block mb-2 text-sm font-medium text-gray-600 uppercase">
+                                Store Type *
+                            </label>
+                            <SearchableSelect
+                                value={storeType}
+                                onChange={setStoreType}
+                                options={STORE_TYPE_OPTIONS}
+                                placeholder="Select Store Type"
+                                searchPlaceholder="Search store type..."
+                                icon={Store}
                             />
                         </div>
 
@@ -332,6 +360,7 @@ const AddNewStore = () => {
                                 setPhone("");
                                 setGst("");
                                 setBankName("");
+                                setStoreType("direct");
                                 setPower("normal");
                                 setRole("");
                                 setAllowedLocCodes([]);

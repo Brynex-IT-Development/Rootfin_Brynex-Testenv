@@ -1,4 +1,5 @@
 import { Download, FileText, X } from "lucide-react";
+import { downloadBlobAsJpg } from "../utils/attachmentDownload";
 
 /**
  * Component to display attachments/images
@@ -13,37 +14,27 @@ const AttachmentDisplay = ({ attachments = [] }) => {
   const images = attachments.filter(att => att.contentType?.startsWith("image/"));
   const documents = attachments.filter(att => !att.contentType?.startsWith("image/"));
 
-  const downloadAttachment = (attachment) => {
+  const downloadAttachment = async (attachment) => {
     if (!attachment.data) return;
 
-    // If data is already a data URL, download directly
-    if (typeof attachment.data === "string" && attachment.data.startsWith("data:")) {
-      const link = document.createElement("a");
-      link.href = attachment.data;
-      link.download = attachment.filename || "download";
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      return;
-    }
-
-    // Try to convert base64 to blob for download
     try {
-      const byteCharacters = atob(attachment.data);
-      const byteNumbers = new Array(byteCharacters.length);
-      for (let i = 0; i < byteCharacters.length; i++) {
-        byteNumbers[i] = byteCharacters.charCodeAt(i);
+      let blob;
+      if (typeof attachment.data === "string" && attachment.data.startsWith("data:")) {
+        const res = await fetch(attachment.data);
+        blob = await res.blob();
+      } else {
+        const byteCharacters = atob(attachment.data);
+        const byteNumbers = new Array(byteCharacters.length);
+        for (let i = 0; i < byteCharacters.length; i++) {
+          byteNumbers[i] = byteCharacters.charCodeAt(i);
+        }
+        const byteArray = new Uint8Array(byteNumbers);
+        blob = new Blob([byteArray], {
+          type: attachment.contentType || "application/octet-stream",
+        });
       }
-      const byteArray = new Uint8Array(byteNumbers);
-      const blob = new Blob([byteArray], { type: attachment.contentType || "application/octet-stream" });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = attachment.filename || "download";
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+
+      await downloadBlobAsJpg(blob, attachment.filename || "attachment");
     } catch (error) {
       console.error("Error downloading file:", error);
       alert("Error downloading file");

@@ -106,6 +106,37 @@ const SalesInvoiceDetail = () => {
     return branchToLocCodeMap[branchName] || null;
   };
 
+  // Hide company GST number on invoice bills/prints for Chavakkad (706) and Perumbavoor (703)
+  const shouldHideGstNumber = (inv, store) => {
+    const excludedLocCodes = new Set(["703", "706"]);
+    const excludedPatterns = ["chavakkad", "perumbavoor", "perumbavur"];
+
+    const locCodes = [
+      inv?.locCode,
+      store?.locCode,
+      getLocCodeForBranch(inv?.branch),
+    ]
+      .map((v) => String(v ?? "").trim())
+      .filter(Boolean);
+
+    if (locCodes.some((code) => excludedLocCodes.has(code))) {
+      return true;
+    }
+
+    const branchNames = [
+      inv?.branch,
+      inv?.warehouse,
+      inv?.storeName,
+      store?.name,
+    ]
+      .map((v) => String(v ?? "").toLowerCase().trim())
+      .filter(Boolean);
+
+    return branchNames.some((name) =>
+      excludedPatterns.some((pattern) => name.includes(pattern))
+    );
+  };
+
   const getUserInfo = () => {
     try {
       const userStr = localStorage.getItem("rootfinuser");
@@ -310,9 +341,10 @@ const SalesInvoiceDetail = () => {
 
   useEffect(() => {
     const fetchStoreInfo = async () => {
-      if (!invoice || !invoice.branch) return;
-      
-      const branchLocCode = getLocCodeForBranch(invoice.branch);
+      setStoreInfo(null);
+      if (!invoice) return;
+
+      const branchLocCode = getLocCodeForBranch(invoice.branch) || (invoice.locCode ? String(invoice.locCode).trim() : null);
       if (!branchLocCode) {
         return;
       }
@@ -801,6 +833,7 @@ const SalesInvoiceDetail = () => {
   const itemsToDisplay = (invoice.lineItems && invoice.lineItems.length > 0) 
     ? invoice.lineItems 
     : returnInvoiceItems;
+  const hideGstNumber = shouldHideGstNumber(invoice, storeInfo);
 
   return (
     <>
@@ -1071,11 +1104,13 @@ const SalesInvoiceDetail = () => {
                       {storeInfo?.state && <div>{storeInfo.state}</div>}
                       {!storeInfo?.address && !storeInfo?.city && <div>Kerala, INDIA</div>}
                     </div>
-                    <div className="pt-1">
-                      <span className="inline-flex items-center px-2 py-0.5 bg-[#F3F4F6] border border-[#E5E7EB] text-[#111827] text-[11px] font-bold tracking-wider font-mono">
-                        GSTIN: 32AANCB8936G1ZG
-                      </span>
-                    </div>
+                    {!hideGstNumber && (
+                      <div className="pt-1">
+                        <span className="inline-flex items-center px-2 py-0.5 bg-[#F3F4F6] border border-[#E5E7EB] text-[#111827] text-[11px] font-bold tracking-wider font-mono">
+                          GSTIN: 32AANCB8936G1ZG
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   {/* Tax Invoice Title & Status Pill */}

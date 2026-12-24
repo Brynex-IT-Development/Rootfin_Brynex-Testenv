@@ -4,7 +4,14 @@ import { useParams, useLocation, useNavigate } from "react-router-dom";
 import Header from "../components/Header";
 import baseUrl from "../api/api";
 import useSidebar from "../hooks/useSidebar";
+import { Store } from "lucide-react";
 import BankAccountPicker from "../components/BankAccountPicker.jsx";
+import SearchableSelect from "../components/SearchableSelect.jsx";
+
+const STORE_TYPE_OPTIONS = [
+    { value: "direct", label: "Direct Store" },
+    { value: "franchise", label: "Franchise Store" },
+];
 
 const EditUser = () => {
   const isSidebarOpen = useSidebar();
@@ -21,6 +28,7 @@ const EditUser = () => {
     const [phone, setPhone] = useState("");
     const [gst, setGst] = useState("");
     const [bankName, setBankName] = useState("");
+    const [storeType, setStoreType] = useState("");
     const [power, setPower] = useState("normal");
     const [role, setRole] = useState("");
     const [allowedLocCodes, setAllowedLocCodes] = useState([]);
@@ -36,6 +44,7 @@ const EditUser = () => {
             setPhone(storeFromState.phone || "");
             setGst(storeFromState.gst || "");
             setBankName(storeFromState.bankName || "");
+            setStoreType(storeFromState.storeType || "");
             setPower(storeFromState.power);
             setRole(storeFromState.role || "");
             setAllowedLocCodes(storeFromState.allowedLocCodes || []);
@@ -64,6 +73,7 @@ const EditUser = () => {
             phone,
             gst,
             bankName: bankName.trim(),
+            storeType,
             power,
             role: role || undefined,
             allowedLocCodes: role === "cluster_manager" ? allowedLocCodes : [],
@@ -222,6 +232,20 @@ const EditUser = () => {
                                 Bank Name
                             </label>
                             <BankAccountPicker value={bankName} onChange={setBankName} />
+                        </div>
+
+                        <div>
+                            <label className="block mb-2 font-semibold text-gray-700">
+                                Store Type
+                            </label>
+                            <SearchableSelect
+                                value={storeType}
+                                onChange={setStoreType}
+                                options={STORE_TYPE_OPTIONS}
+                                placeholder="Select Store Type"
+                                searchPlaceholder="Search store type..."
+                                icon={Store}
+                            />
                         </div>
 
                         <div>
