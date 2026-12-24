@@ -7,7 +7,6 @@ import baseUrl from "../api/api";
 import useSidebar from "../hooks/useSidebar";
 import { isExpenseCategory as isExpenseCategoryTransaction } from "../../../shared/financialCategories.mjs";
 import { openingDateFor } from "../utils/openingBalance.js";
-import { isFranchise } from "../data/storeGroups.js";
 
 const TWS_BASE = "https://rentalapi.rootments.live/api/GetBooking";
 
@@ -349,11 +348,9 @@ export default function IncomeExpenseReport() {
   const storeOptionCodes = storeOptions.map((s) => s.locCode);
   const franchiseOptionCodes = franchiseOptions.map((s) => s.locCode);
   const deptOptionCodes = deptOptions.map((s) => s.locCode);
-  // Stores split into direct and franchise (data/storeGroups.js)
-  const directOptions = storeOptions.filter((s) => !isFranchise(s.locCode));
-  const franchiseOptions = storeOptions.filter((s) => isFranchise(s.locCode));
+  // Direct stores: every store that is not a franchise (by store type, above)
+  const directOptions = storeOptions.filter((s) => !isFranchiseLoc(s.locCode));
   const directOptionCodes = directOptions.map((s) => s.locCode);
-  const franchiseOptionCodes = franchiseOptions.map((s) => s.locCode);
   const allChoiceLabel = isClusterManager ? "All My Stores" : "All (Stores & Departments)";
 
   const sameCodes = (a, b) => a.length === b.length && a.every((c) => b.includes(c));
@@ -375,16 +372,10 @@ export default function IncomeExpenseReport() {
   // Short text for the dropdown button
   const getStoreSelectionLabel = () => {
     if (selectedStores.length === 0) return allChoiceLabel;
-<<<<<<< HEAD
-    if (sameCodes(selectedStores, storeOptionCodes)) return isClusterManager ? "All My Stores" : "All Stores";
+    if (storeOptionCodes.length && sameCodes(selectedStores, storeOptionCodes)) return isClusterManager ? "All My Stores" : "All Stores";
     if (directOptionCodes.length && sameCodes(selectedStores, directOptionCodes)) return "Direct Stores";
     if (franchiseOptionCodes.length && sameCodes(selectedStores, franchiseOptionCodes)) return "Franchise Stores";
     if (deptOptionCodes.length && sameCodes(selectedStores, deptOptionCodes)) return "Departments";
-=======
-    if (storeOptionCodes.length && sameCodes(selectedStores, storeOptionCodes)) return isClusterManager ? "All My Stores" : "All Stores";
-    if (franchiseOptionCodes.length && sameCodes(selectedStores, franchiseOptionCodes)) return "All Franchise";
-    if (deptOptionCodes.length && sameCodes(selectedStores, deptOptionCodes)) return "All Departments";
->>>>>>> 0ffdb8457b6ba65baae1debfc3025153e8d88be8
     if (selectedStores.length === 1) return storeName(selectedStores[0]);
     return `${selectedStores.length} selected`;
   };
@@ -1662,18 +1653,12 @@ export default function IncomeExpenseReport() {
                       <span className="text-xs font-semibold text-gray-800">{allChoiceLabel}</span>
                     </label>
 
-<<<<<<< HEAD
                     {/* Direct Stores */}
                     {directOptions.length > 0 && (
-=======
-                    {/* Stores */}
-                    {storeOptions.length > 0 && (
->>>>>>> 0ffdb8457b6ba65baae1debfc3025153e8d88be8
                       <>
                         <label className="flex items-center gap-2 px-3 py-2 bg-gray-50 hover:bg-gray-100 cursor-pointer border-b border-gray-100">
                           <input
                             type="checkbox"
-<<<<<<< HEAD
                             checked={hasAllCodes(directOptionCodes)}
                             onChange={() => toggleStoreGroup(directOptionCodes)}
                             className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer"
@@ -1681,17 +1666,6 @@ export default function IncomeExpenseReport() {
                           <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">Direct Stores</span>
                         </label>
                         {directOptions.map((s) => (
-=======
-                            checked={hasAllCodes(storeOptionCodes)}
-                            onChange={() => toggleStoreGroup(storeOptionCodes)}
-                            className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer"
-                          />
-                          <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">
-                            {isClusterManager ? "My Stores" : "All Stores"}
-                          </span>
-                        </label>
-                        {storeOptions.map((s) => (
->>>>>>> 0ffdb8457b6ba65baae1debfc3025153e8d88be8
                           <label key={s.locCode} className="flex items-center gap-2 pl-6 pr-3 py-2 hover:bg-gray-50 cursor-pointer border-b border-gray-100">
                             <input
                               type="checkbox"
@@ -1705,11 +1679,7 @@ export default function IncomeExpenseReport() {
                       </>
                     )}
 
-<<<<<<< HEAD
                     {/* Franchise Stores */}
-=======
-                    {/* Franchise */}
->>>>>>> 0ffdb8457b6ba65baae1debfc3025153e8d88be8
                     {franchiseOptions.length > 0 && (
                       <>
                         <label className="flex items-center gap-2 px-3 py-2 bg-gray-50 hover:bg-gray-100 cursor-pointer border-b border-gray-100">
@@ -1719,17 +1689,10 @@ export default function IncomeExpenseReport() {
                             onChange={() => toggleStoreGroup(franchiseOptionCodes)}
                             className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer"
                           />
-<<<<<<< HEAD
                           <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">Franchise Stores</span>
                         </label>
                         {franchiseOptions.map((s) => (
                           <label key={s.locCode} className="flex items-center gap-2 pl-6 pr-3 py-2 hover:bg-gray-50 cursor-pointer border-b border-gray-100">
-=======
-                          <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">All Franchise</span>
-                        </label>
-                        {franchiseOptions.map((s) => (
-                          <label key={`franchise-${s.locCode}`} className="flex items-center gap-2 pl-6 pr-3 py-2 hover:bg-gray-50 cursor-pointer border-b border-gray-100">
->>>>>>> 0ffdb8457b6ba65baae1debfc3025153e8d88be8
                             <input
                               type="checkbox"
                               checked={selectedStores.includes(s.locCode)}
