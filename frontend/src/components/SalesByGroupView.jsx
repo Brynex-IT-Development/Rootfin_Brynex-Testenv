@@ -1,15 +1,22 @@
-// Sales by Group report body (units sold per item group × size),
-// rendered inside the Sales Report page.
-// `data` is the /api/reports/sales/by-group response: { sizes, rows }.
+// Product × size table: units per item group and size. Used by the Sales Report
+// (Sales by Group: units sold) and the Inventory Report (Stock Summary: units in stock).
+// `data` is { sizes, rows: [{ groupName, sizes: { size: qty }, total }] }.
 
-const SalesByGroupView = ({ data }) => {
+const SalesByGroupView = ({
+  data,
+  nameLabel = "Group Name",
+  groupsLabel = "Groups",
+  totalLabel = "Total Units Sold",
+  emptyText = "No sales data found for the selected period.",
+  showCards = true,
+}) => {
   const sizes = data?.sizes || [];
   const rows = data?.rows || [];
 
   if (rows.length === 0) {
     return (
       <div className="py-16 text-center text-gray-400 text-sm border border-gray-200">
-        No sales data found for the selected period.
+        {emptyText}
       </div>
     );
   }
@@ -20,9 +27,9 @@ const SalesByGroupView = ({ data }) => {
 
   return (
     <>
-      <div className="flex gap-4 mb-4 flex-wrap">
+      {showCards && <div className="flex gap-4 mb-4 flex-wrap">
         <div className="bg-white border border-slate-200 shadow-sm px-5 py-3 flex flex-col">
-          <span className="text-xs text-slate-500 uppercase tracking-wide">Groups</span>
+          <span className="text-xs text-slate-500 uppercase tracking-wide">{groupsLabel}</span>
           <span className="text-2xl font-bold text-slate-800 mt-0.5">{rows.length}</span>
         </div>
         <div className="bg-white border border-slate-200 shadow-sm px-5 py-3 flex flex-col">
@@ -30,17 +37,17 @@ const SalesByGroupView = ({ data }) => {
           <span className="text-2xl font-bold text-slate-800 mt-0.5">{sizes.length}</span>
         </div>
         <div className="bg-white border border-slate-200 shadow-sm px-5 py-3 flex flex-col">
-          <span className="text-xs text-slate-500 uppercase tracking-wide">Total Units Sold</span>
+          <span className="text-xs text-slate-500 uppercase tracking-wide">{totalLabel}</span>
           <span className="text-2xl font-bold text-purple-600 mt-0.5">{grandTotal}</span>
         </div>
-      </div>
+      </div>}
 
       <div className="bg-white border border-gray-200 shadow-sm overflow-x-auto">
         <table className="border-collapse w-full text-left" style={{ minWidth: `${180 + sizes.length * 56 + 60}px` }}>
           <thead>
             <tr className="bg-[#1c1c1c] text-white">
               <th className="py-3.5 px-4 text-[11px] font-bold uppercase tracking-wider whitespace-nowrap" style={{ minWidth: 200 }}>
-                Group Name
+                {nameLabel}
               </th>
               {sizes.map(s => (
                 <th key={s} className="py-3.5 px-3 text-[11px] font-bold uppercase tracking-wider text-center whitespace-nowrap" style={{ minWidth: 52 }}>

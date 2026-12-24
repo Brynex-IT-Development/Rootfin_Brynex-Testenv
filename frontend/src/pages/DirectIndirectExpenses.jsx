@@ -21,6 +21,7 @@ import useVendors from "../hooks/useVendors.js";
 import { BANK_TRANSFER_MODES } from "../data/bankAccounts.js";
 import SearchableSelect from "../components/SearchableSelect.jsx";
 import BankAccountPicker from "../components/BankAccountPicker.jsx";
+import BankTransferForm from "../components/BankTransferForm.jsx";
 import {
   IMAGE_CONFIG,
   processImageFiles,
@@ -250,6 +251,7 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
 
   // Fetch subcategories for current expenseType and selected category
   const fetchSubCategories = async () => {
+    if (expenseType === "bank-transfer") return;
     try {
       const url = `${baseUrl.baseUrl}api/expense-subcategories?expenseType=${expenseType}${category ? `&category=${encodeURIComponent(category)}` : ""}`;
       const res = await fetch(url);
@@ -819,6 +821,17 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
             >
               Indirect Expense
             </button>
+            <button
+              type="button"
+              onClick={() => setExpenseType("bank-transfer")}
+              className={`px-5 py-2 rounded-full text-xs sm:text-sm transition-all duration-150 cursor-pointer ${
+                expenseType === "bank-transfer"
+                  ? "bg-white text-gray-900 shadow-xs font-semibold"
+                  : "text-gray-600 hover:text-gray-900 font-medium"
+              }`}
+            >
+              Bank to Bank Transfer
+            </button>
           </div>
         </div>
 
@@ -842,7 +855,17 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
           </div>
         )}
 
-        {/* Form Container */}
+        {expenseType === "bank-transfer" ? (
+          <BankTransferForm
+            onStatus={setStatusMessage}
+            onCancel={() => navigate("/record-expense")}
+            canAdd={canManageCategories}
+            createdBy={currentusers.name || currentusers.username || (isSuperAdmin ? "SuperAdmin" : "FinancialHead")}
+            locCode={currentusers.locCode || "759"}
+            isAdminLevel={canSelectStore}
+          />
+        ) : (
+        /* Form Container */
         <form onSubmit={handleSubmit} className="space-y-6">
           
           {/* Row 1: Category, Sub Category, Branch, Amount (4 Columns) */}
@@ -1408,6 +1431,7 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
           </div>
 
         </form>
+        )}
 
         {/* Modal for Super Admin & Financial Head to Add Category */}
         {isAddCatModalOpen && (

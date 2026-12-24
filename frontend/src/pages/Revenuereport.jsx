@@ -43,6 +43,8 @@ const Revenuereport = () => {
             customerName: transaction.customerName || "-",
             Category: "Booking",
             SubCategory: "Advance",
+            quantity: Number(transaction.quantity) || 0,
+            billValue: parseFloat(transaction.invoiceAmount || transaction.totalAmount || 0) || 0,
             amount: parseInt(transaction.bookingBankAmount || 0, 10) + parseInt(transaction.bookingUPIAmount || 0, 10) + parseInt(transaction.bookingCashAmount || 0, 10),
         }));
     }, [data]);
@@ -61,6 +63,8 @@ const Revenuereport = () => {
                 customerName: transaction.customerName || "-",
                 Category: "Rent Out",
                 SubCategory: "Balance Payable",
+                quantity: Number(transaction.quantity) || 0,
+                billValue: parseFloat(transaction.invoiceAmount || transaction.totalAmount || 0) || 0,
                 amount: netRentout >= 0 ? netRentout : 0,
             };
         });
@@ -82,6 +86,22 @@ const Revenuereport = () => {
 
     const filteredTotal = useMemo(() => {
         return filteredTransactions.reduce((sum, item) => sum + (item.amount || 0), 0);
+    }, [filteredTransactions]);
+
+    // Bill Count / Quantity / Bill Value totals count each bill once: the same
+    // invoice can show up as both its Booking (advance) and its Rent Out (balance)
+    const billTotals = useMemo(() => {
+        const seen = new Set();
+        let bills = 0, quantity = 0, billValue = 0;
+        filteredTransactions.forEach((t) => {
+            const key = t.invoiceNo && t.invoiceNo !== "-" ? t.invoiceNo : null;
+            if (key && seen.has(key)) return;
+            if (key) seen.add(key);
+            bills += 1;
+            quantity += t.quantity || 0;
+            billValue += t.billValue || 0;
+        });
+        return { bills, quantity, billValue };
     }, [filteredTransactions]);
 
     const formatNumber = (num) => {
@@ -112,11 +132,11 @@ const Revenuereport = () => {
 
     const handleExportCSV = () => {
         if (filteredTransactions.length === 0) return;
-        const csvRows = [['Date', 'Invoice No.', 'Customer Name', 'Category', 'Subcategory', 'Income']];
+        const csvRows = [['Date', 'Invoice No.', 'Customer Name', 'Category', 'Subcategory', 'Bill Count', 'Quantity', 'Bill Value', 'Income']];
         filteredTransactions.forEach(item => {
-            csvRows.push([formatDateCSV(item.date), item.invoiceNo || "-", item.customerName || "-", item.Category, item.SubCategory, item.amount || 0]);
+            csvRows.push([formatDateCSV(item.date), item.invoiceNo || "-", item.customerName || "-", item.Category, item.SubCategory, 1, item.quantity || 0, item.billValue || 0, item.amount || 0]);
         });
-        csvRows.push(['TOTAL', '', '', '', '', filteredTotal]);
+        csvRows.push(['TOTAL', '', '', '', '', billTotals.bills, billTotals.quantity, billTotals.billValue, filteredTotal]);
         const csvContent = "data:text/csv;charset=utf-8," + csvRows.map(e => e.join(",")).join("\n");
         const encodedUri = encodeURI(csvContent);
         const link = document.createElement("a");
@@ -236,13 +256,16 @@ const Revenuereport = () => {
                                     <th className="px-5 py-3 text-left text-[11px] font-semibold tracking-widest text-white uppercase">Customer Name</th>
                                     <th className="px-5 py-3 text-left text-[11px] font-semibold tracking-widest text-white uppercase">Category</th>
                                     <th className="px-5 py-3 text-left text-[11px] font-semibold tracking-widest text-white uppercase">Subcategory</th>
+                                    <th className="px-5 py-3 text-right text-[11px] font-semibold tracking-widest text-white uppercase">Bill Count</th>
+                                    <th className="px-5 py-3 text-right text-[11px] font-semibold tracking-widest text-white uppercase">Quantity</th>
+                                    <th className="px-5 py-3 text-right text-[11px] font-semibold tracking-widest text-white uppercase">Bill Value</th>
                                     <th className="px-5 py-3 text-right text-[11px] font-semibold tracking-widest text-white uppercase">Income</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {loading ? (
                                     <tr>
-                                        <td colSpan="6" className="px-5 py-14 text-center text-gray-400 text-sm">
+                                        <td colSpan="9" className="px-5 py-14 text-center text-gray-400 text-sm">
                                             <div className="flex flex-col items-center gap-2">
                                                 <svg className="animate-spin h-6 w-6 text-purple-500" viewBox="0 0 24 24" fill="none">
                                                     <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
@@ -270,6 +293,13 @@ const Revenuereport = () => {
                                             <td className="px-5 py-[14px] text-gray-700 whitespace-nowrap">
                                                 {transaction.SubCategory}
                                             </td>
+                                            <td className="px-5 py-[14px] text-gray-700 whitespace-nowrap text-right">1</td>
+                                            <td className="px-5 py-[14px] text-gray-700 whitespace-nowrap text-right">
+                                                {formatNumber(transaction.quantity)}
+                                            </td>
+                                            <td className="px-5 py-[14px] text-gray-700 whitespace-nowrap text-right">
+                                                {formatNumber(transaction.billValue)}
+                                            </td>
                                             <td className="px-5 py-[14px] text-gray-700 whitespace-nowrap text-right">
                                                 {formatNumber(transaction.amount)}
                                             </td>
@@ -277,7 +307,7 @@ const Revenuereport = () => {
                                     ))
                                 ) : (
                                     <tr>
-                                        <td colSpan="6" className="px-5 py-14 text-center text-gray-400 text-sm">
+                                        <td colSpan="9" className="px-5 py-14 text-center text-gray-400 text-sm">
                                             {!fetched
                                                 ? "Select a date range and click Fetch Data"
                                                 : "No transactions found for the selected range"}
@@ -290,6 +320,15 @@ const Revenuereport = () => {
                                     <tr className="bg-[#f3f4f6] border-t border-gray-200">
                                         <td colSpan="5" className="px-5 py-4 text-sm font-bold text-gray-800">
                                             Total
+                                        </td>
+                                        <td className="px-5 py-4 text-sm font-bold text-gray-800 text-right">
+                                            {formatNumber(billTotals.bills)}
+                                        </td>
+                                        <td className="px-5 py-4 text-sm font-bold text-gray-800 text-right">
+                                            {formatNumber(billTotals.quantity)}
+                                        </td>
+                                        <td className="px-5 py-4 text-sm font-bold text-gray-800 text-right">
+                                            {formatNumber(billTotals.billValue)}
                                         </td>
                                         <td className="px-5 py-4 text-sm font-bold text-gray-800 text-right">
                                             {formatNumber(filteredTotal)}

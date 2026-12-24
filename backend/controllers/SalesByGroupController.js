@@ -1,4 +1,5 @@
 import SalesInvoice from "../model/SalesInvoice.js";
+import { applyLocCodesFilter } from "../utils/storeFilter.js";
 
 export const getSalesByGroup = async (req, res) => {
   try {
@@ -33,6 +34,7 @@ export const getSalesByGroup = async (req, res) => {
       query.locCode = { $in: allowedLocCodes };
     }
 
+    applyLocCodesFilter(query, req);
     const invoices = await SalesInvoice.find(query).lean();
 
     console.log(`[getSalesByGroup] Query:`, JSON.stringify(query));

@@ -7,6 +7,7 @@ import baseUrl from "../api/api";
 import useSidebar from "../hooks/useSidebar";
 import { isExpenseCategory as isExpenseCategoryTransaction } from "../../../shared/financialCategories.mjs";
 import { openingDateFor } from "../utils/openingBalance.js";
+import { isFranchise } from "../data/storeGroups.js";
 
 const TWS_BASE = "https://rentalapi.rootments.live/api/GetBooking";
 
@@ -303,6 +304,11 @@ export default function IncomeExpenseReport() {
     : [];
   const storeOptionCodes = storeOptions.map((s) => s.locCode);
   const deptOptionCodes = deptOptions.map((s) => s.locCode);
+  // Stores split into direct and franchise (data/storeGroups.js)
+  const directOptions = storeOptions.filter((s) => !isFranchise(s.locCode));
+  const franchiseOptions = storeOptions.filter((s) => isFranchise(s.locCode));
+  const directOptionCodes = directOptions.map((s) => s.locCode);
+  const franchiseOptionCodes = franchiseOptions.map((s) => s.locCode);
   const allChoiceLabel = isClusterManager ? "All My Stores" : "All (Stores & Departments)";
 
   const sameCodes = (a, b) => a.length === b.length && a.every((c) => b.includes(c));
@@ -325,7 +331,9 @@ export default function IncomeExpenseReport() {
   const getStoreSelectionLabel = () => {
     if (selectedStores.length === 0) return allChoiceLabel;
     if (sameCodes(selectedStores, storeOptionCodes)) return isClusterManager ? "All My Stores" : "All Stores";
-    if (deptOptionCodes.length && sameCodes(selectedStores, deptOptionCodes)) return "All Departments";
+    if (directOptionCodes.length && sameCodes(selectedStores, directOptionCodes)) return "Direct Stores";
+    if (franchiseOptionCodes.length && sameCodes(selectedStores, franchiseOptionCodes)) return "Franchise Stores";
+    if (deptOptionCodes.length && sameCodes(selectedStores, deptOptionCodes)) return "Departments";
     if (selectedStores.length === 1) return storeName(selectedStores[0]);
     return `${selectedStores.length} selected`;
   };
@@ -1595,29 +1603,57 @@ export default function IncomeExpenseReport() {
                       <span className="text-xs font-semibold text-gray-800">{allChoiceLabel}</span>
                     </label>
 
-                    {/* Stores */}
-                    <label className="flex items-center gap-2 px-3 py-2 bg-gray-50 hover:bg-gray-100 cursor-pointer border-b border-gray-100">
-                      <input
-                        type="checkbox"
-                        checked={hasAllCodes(storeOptionCodes)}
-                        onChange={() => toggleStoreGroup(storeOptionCodes)}
-                        className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer"
-                      />
-                      <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">
-                        {isClusterManager ? "My Stores" : "All Stores"}
-                      </span>
-                    </label>
-                    {storeOptions.map((s) => (
-                      <label key={s.locCode} className="flex items-center gap-2 pl-6 pr-3 py-2 hover:bg-gray-50 cursor-pointer border-b border-gray-100">
-                        <input
-                          type="checkbox"
-                          checked={selectedStores.includes(s.locCode)}
-                          onChange={() => toggleStoreCode(s.locCode)}
-                          className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer"
-                        />
-                        <span className="text-xs text-gray-700">{s.locName}</span>
-                      </label>
-                    ))}
+                    {/* Direct Stores */}
+                    {directOptions.length > 0 && (
+                      <>
+                        <label className="flex items-center gap-2 px-3 py-2 bg-gray-50 hover:bg-gray-100 cursor-pointer border-b border-gray-100">
+                          <input
+                            type="checkbox"
+                            checked={hasAllCodes(directOptionCodes)}
+                            onChange={() => toggleStoreGroup(directOptionCodes)}
+                            className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer"
+                          />
+                          <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">Direct Stores</span>
+                        </label>
+                        {directOptions.map((s) => (
+                          <label key={s.locCode} className="flex items-center gap-2 pl-6 pr-3 py-2 hover:bg-gray-50 cursor-pointer border-b border-gray-100">
+                            <input
+                              type="checkbox"
+                              checked={selectedStores.includes(s.locCode)}
+                              onChange={() => toggleStoreCode(s.locCode)}
+                              className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer"
+                            />
+                            <span className="text-xs text-gray-700">{s.locName}</span>
+                          </label>
+                        ))}
+                      </>
+                    )}
+
+                    {/* Franchise Stores */}
+                    {franchiseOptions.length > 0 && (
+                      <>
+                        <label className="flex items-center gap-2 px-3 py-2 bg-gray-50 hover:bg-gray-100 cursor-pointer border-b border-gray-100">
+                          <input
+                            type="checkbox"
+                            checked={hasAllCodes(franchiseOptionCodes)}
+                            onChange={() => toggleStoreGroup(franchiseOptionCodes)}
+                            className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer"
+                          />
+                          <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">Franchise Stores</span>
+                        </label>
+                        {franchiseOptions.map((s) => (
+                          <label key={s.locCode} className="flex items-center gap-2 pl-6 pr-3 py-2 hover:bg-gray-50 cursor-pointer border-b border-gray-100">
+                            <input
+                              type="checkbox"
+                              checked={selectedStores.includes(s.locCode)}
+                              onChange={() => toggleStoreCode(s.locCode)}
+                              className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer"
+                            />
+                            <span className="text-xs text-gray-700">{s.locName}</span>
+                          </label>
+                        ))}
+                      </>
+                    )}
 
                     {/* Departments */}
                     {deptOptions.length > 0 && (
@@ -1629,7 +1665,7 @@ export default function IncomeExpenseReport() {
                             onChange={() => toggleStoreGroup(deptOptionCodes)}
                             className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer"
                           />
-                          <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">All Departments</span>
+                          <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">Departments</span>
                         </label>
                         {deptOptions.map((s) => (
                           <label key={s.locCode} className="flex items-center gap-2 pl-6 pr-3 py-2 hover:bg-gray-50 cursor-pointer border-b border-gray-100 last:border-0">

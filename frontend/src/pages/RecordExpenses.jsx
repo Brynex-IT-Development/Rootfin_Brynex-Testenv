@@ -574,7 +574,7 @@ const RecordExpenses = () => {
               className="flex items-center justify-center gap-2 bg-[#18181B] hover:bg-black text-white px-5 py-2.5 rounded-xl text-sm font-semibold shadow-xs transition-all cursor-pointer shrink-0"
             >
               <Plus size={16} />
-              <span>New Expense</span>
+              <span>New Entry</span>
             </button>
           </div>
         </div>

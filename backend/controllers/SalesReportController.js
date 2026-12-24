@@ -1,4 +1,5 @@
 import SalesInvoice from "../model/SalesInvoice.js";
+import { applyLocCodesFilter } from "../utils/storeFilter.js";
 import User from "../model/UserModel.js";
 
 // Helper to check if an invoice is a return/refund/cancel document
@@ -99,6 +100,7 @@ export const getSalesByInvoice = async (req, res) => {
       query.customer = new RegExp(customer, 'i');
     }
 
+    applyLocCodesFilter(query, req);
     let rawInvoices = await SalesInvoice.find(query).sort({ invoiceDate: -1 });
 
     // Exclude fully returned invoices and return invoice documents
@@ -367,6 +369,7 @@ export const getSalesSummary = async (req, res) => {
       ];
     }
 
+    applyLocCodesFilter(query, req);
     const rawInvoices = await SalesInvoice.find(query).sort({ invoiceDate: -1 });
 
     // Filter out any returned invoices or invoices with 0 sold items
@@ -546,6 +549,7 @@ export const getSalesByItem = async (req, res) => {
       query.customer = new RegExp(customer, 'i');
     }
 
+    applyLocCodesFilter(query, req);
     const rawInvoices = await SalesInvoice.find(query);
     const invoices = rawInvoices.filter(inv => !isFullyReturnedInvoice(inv));
 
@@ -690,6 +694,7 @@ export const getSalesReturnSummary = async (req, res) => {
       ];
     }
     
+    applyLocCodesFilter(query, req);
     const returns = await SalesInvoice.find(query).sort({ invoiceDate: -1 });
 
     let totalReturns = 0;

@@ -2,6 +2,7 @@ import Headers from '../components/Header.jsx';
 import { useEffect, useState } from "react";
 import Select from "react-select";
 import baseUrl from '../api/api.js';
+import SalesByGroupView from '../components/SalesByGroupView.jsx';
 import { CSVLink } from 'react-csv';
 import { Helmet } from "react-helmet";
 import { FiDownload, FiSearch, FiPackage, FiBarChart2 } from "react-icons/fi";
@@ -220,17 +221,12 @@ const InventoryReport = () => {
         "Total Value": item.totalValue
       })) || [];
     } else if (type === "stock-summary") {
-      // Filter out corrupted warehouse names (these shouldn't appear after backend normalization fix)
-      const corruptedStores = ["arehouse Branch", "Grooms Trivandum"];
-      const filteredWarehouses = data.warehouses?.filter(wh => 
-        !corruptedStores.includes(wh.warehouse)
-      ) || [];
-      
-      csv = filteredWarehouses.map(wh => ({
-        Warehouse: wh.warehouse,
-        "Total Quantity": wh.totalQuantity,
-        "Total Value": wh.totalValue,
-        "Item Count": wh.itemCount
+      // Product × size: one row per product, one column per size
+      const sizes = data.byGroup?.sizes || [];
+      csv = (data.byGroup?.rows || []).map(row => ({
+        "Product Name": row.groupName,
+        ...Object.fromEntries(sizes.map(sz => [sz, row.sizes[sz] || 0])),
+        Total: row.total
       }));
     } else if (type === "opening-stock") {
       // CSV for opening stock report - item details
@@ -421,16 +417,6 @@ const InventoryReport = () => {
     const startIndex = (page - 1) * itemsPerPage;
     const endIndex = startIndex + itemsPerPage;
     return items.slice(startIndex, endIndex);
-  };
-
-  // Filter out duplicate/corrupted warehouse names
-  const getFilteredWarehouses = (warehouses) => {
-    if (!warehouses || !Array.isArray(warehouses)) return [];
-    // Only filter out corrupted entries (these shouldn't appear after backend normalization fix)
-    // "arehouse Branch" is corrupted (missing first letter)
-    // "Grooms Trivandum" is a typo that should be normalized to "Grooms Trivandrum" by backend
-    const corruptedStores = ["arehouse Branch", "Grooms Trivandum"];
-    return warehouses.filter(wh => !corruptedStores.includes(wh.warehouse));
   };
 
   const getAgingTotalPages = (items) => {
@@ -1405,13 +1391,13 @@ const InventoryReport = () => {
                     gap: "10px"
                   }}>
                     <FiBarChart2 style={{ color: "#a855f7" }} />
-                    Stock Summary by Warehouse
+                    Stock Summary by Product &amp; Size
                   </h2>
                   <p style={{ 
                     margin: 0,
                     color: "#6c757d",
                     fontSize: "14px"
-                  }}>Distribution of inventory across different warehouse locations</p>
+                  }}>Units in stock for each product and size</p>
                 </div>
 
                 {/* Summary Cards */}
@@ -1518,91 +1504,13 @@ const InventoryReport = () => {
                   </div>
                 </div>
 
-                {/* Warehouses Table */}
-                <div style={{ 
-                  backgroundColor: "#ffffff",
-                  borderRadius: "10px",
-                  overflow: "hidden",
-                  border: "1px solid #e9ecef"
-                }}>
-                  <table style={{ 
-                    width: "100%", 
-                    borderCollapse: "collapse",
-                    backgroundColor: "white"
-                  }}>
-                    <thead>
-                      <tr style={{ backgroundColor: "#1e1e1e" }}>
-                        <th style={{ 
-                          padding: "16px 20px", 
-                          textAlign: "left", 
-                          fontWeight: "600",
-                          color: "white",
-                          fontSize: "14px",
-                          borderBottom: "2px solid #dee2e6"
-                        }}>Warehouse</th>
-                        <th style={{ 
-                          padding: "16px 20px", 
-                          textAlign: "right", 
-                          fontWeight: "600",
-                          color: "white",
-                          fontSize: "14px",
-                          borderBottom: "2px solid #dee2e6"
-                        }}>Total Quantity</th>
-                        <th style={{ 
-                          padding: "16px 20px", 
-                          textAlign: "right", 
-                          fontWeight: "600",
-                          color: "white",
-                          fontSize: "14px",
-                          borderBottom: "2px solid #dee2e6"
-                        }}>Total Value</th>
-                        <th style={{ 
-                          padding: "16px 20px", 
-                          textAlign: "right", 
-                          fontWeight: "600",
-                          color: "white",
-                          fontSize: "14px",
-                          borderBottom: "2px solid #dee2e6"
-                        }}>Item Count</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {getPaginatedData(getFilteredWarehouses(reportData.warehouses))?.map((wh, idx) => (
-                        <tr key={idx} style={{ 
-                          borderBottom: "1px solid #f1f3f4",
-                          transition: "background-color 0.2s ease"
-                        }}
-                        onMouseEnter={(e) => e.currentTarget.style.backgroundColor = "#f8f9fa"}
-                        onMouseLeave={(e) => e.currentTarget.style.backgroundColor = "white"}>
-                          <td style={{ 
-                            padding: "16px 20px",
-                            fontWeight: "600",
-                            color: "#495057"
-                          }}>{wh.warehouse}</td>
-                          <td style={{ 
-                            padding: "16px 20px", 
-                            textAlign: "right",
-                            fontWeight: "600",
-                            color: "#a855f7"
-                          }}>{wh.totalQuantity}</td>
-                          <td style={{ 
-                            padding: "16px 20px", 
-                            textAlign: "right",
-                            fontWeight: "700",
-                            color: "#a855f7"
-                          }}>₹{(Number(wh.totalValue) || 0).toLocaleString('en-IN', {minimumFractionDigits: 2})}</td>
-                          <td style={{ 
-                            padding: "16px 20px", 
-                            textAlign: "right",
-                            fontWeight: "600",
-                            color: "#6c757d"
-                          }}>{wh.itemCount}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                <PaginationControls totalItems={getFilteredWarehouses(reportData.warehouses)?.length || 0} data={getFilteredWarehouses(reportData.warehouses)} />
+                {/* Product × size table (same layout as Sales by Group) */}
+                <SalesByGroupView
+                  data={reportData.byGroup}
+                  nameLabel="Product Name"
+                  emptyText="No stock found for the selected filters."
+                  showCards={false}
+                />
               </>
             )}
 

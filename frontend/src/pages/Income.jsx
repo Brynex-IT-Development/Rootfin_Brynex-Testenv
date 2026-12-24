@@ -13,6 +13,9 @@ const baseIncomeCats = [
   { value: "bank to cash",                   label: "Cash to Branch (Bank to Cash)" },
 ];
 
+// Warehouse (858, 103), Production (101), Head Office (759), Office (102)
+const DIRECTORS_LOAN_LOC_CODES = new Set(["858", "103", "101", "759", "102"]);
+
 const fallbackLocations = [
   { "locName": "Z-Edapally1", "locCode": "144" },
   { "locName": "Warehouse", "locCode": "858" },
@@ -53,22 +56,31 @@ const Income = () => {
   const [selectedStore, setSelectedStore] = useState(defaultStore);
 
   const activeLocCode = canSelectStore ? selectedStore : currentusers.locCode;
-  const activeLocObj = fallbackLocations.find(l => String(l.locCode) === String(activeLocCode));
-  const activeLocName = (activeLocObj?.locName || currentusers.locName || "").toLowerCase();
-  const isOfficeOrWarehouse =
-    ["102", "103", "858"].includes(String(activeLocCode)) ||
-    activeLocName.includes("office") ||
-    activeLocName.includes("warehouse");
 
-  let baseCats = (isAdmin || isSuperAdmin || isFinancialHead)
-    ? [...baseIncomeCats]
-    : baseIncomeCats.filter(c => c.value !== "bank to cash");
+  // Income categories offered for a store: some only show for office / warehouse locations
+  const getCatsFor = (locCode) => {
+    const locObj = fallbackLocations.find(l => String(l.locCode) === String(locCode));
+    const locName = (locObj?.locName || currentusers.locName || "").toLowerCase();
+    const isOfficeOrWarehouse =
+      ["102", "103", "858"].includes(String(locCode)) ||
+      locName.includes("office") ||
+      locName.includes("warehouse");
 
-  if (isOfficeOrWarehouse) {
-    baseCats.push({ value: "petty cash received", label: "Petty Cash Received" });
-  }
+    const list = canSelectStore
+      ? [...baseIncomeCats]
+      : baseIncomeCats.filter(c => c.value !== "bank to cash");
 
-  const cats = baseCats;
+    if (isOfficeOrWarehouse) {
+      list.push({ value: "petty cash received", label: "Petty Cash Received" });
+    }
+    // Directors Loan: only Warehouse, Production, Head Office and Office
+    if (DIRECTORS_LOAN_LOC_CODES.has(String(locCode))) {
+      list.push({ value: "directors loan", label: "Directors Loan" });
+    }
+    return list;
+  };
+
+  const cats = getCatsFor(activeLocCode);
 
   const [selectedCategory, setSelectedCategory] = useState(cats[0]);
   const [amount, setAmount] = useState("");
@@ -164,7 +176,13 @@ const Income = () => {
                 <div className="relative">
                   <select
                     value={selectedStore}
-                    onChange={(e) => setSelectedStore(e.target.value)}
+                    onChange={(e) => {
+                      const loc = e.target.value;
+                      setSelectedStore(loc);
+                      // Keep the category only if the new store offers it
+                      const nextCats = getCatsFor(loc);
+                      if (!nextCats.some(c => c.value === selectedCategory?.value)) setSelectedCategory(nextCats[0]);
+                    }}
                     className="w-full appearance-none rounded-xl border border-gray-200 bg-white px-4 py-3 text-[15px] text-gray-900 focus:outline-none focus:border-[#a855f7] focus:ring-1 focus:ring-[#a855f7] pr-10"
                   >
                     {fallbackLocations.map(loc => (

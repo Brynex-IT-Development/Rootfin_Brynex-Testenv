@@ -10,6 +10,7 @@ import { Helmet } from "react-helmet";
 import { FiDownload } from "react-icons/fi";
 import useSidebar from "../hooks/useSidebar";
 import LoadingScreen from "../components/LoadingScreen.jsx";
+import { isFranchise } from "../data/storeGroups.js";
 
 const CheckboxOption = (props) => {
   return (
@@ -40,6 +41,13 @@ const categories = [
 ];
 
 const DEPT_LOC_CODES = ["759", "102", "101", "858", "103"];
+
+// Store choices that show the per-store totals table: every store, or only the
+// direct / franchise stores (data/storeGroups.js)
+const TOTALS_VIEWS = { all: "All Stores", direct: "Direct Stores", franchise: "Franchise Stores" };
+const isTotalsView = (value) => Object.prototype.hasOwnProperty.call(TOTALS_VIEWS, value);
+const inTotalsView = (value, locCode) =>
+  value === "all" || (value === "franchise" ? isFranchise(locCode) : !isFranchise(locCode));
 
 const getTxId = (t) => String(t?._id?.$oid || t?._id || t?.id || "");
 
@@ -663,8 +671,8 @@ const Datewisedaybook = () => {
     let locCodesToFetch = [];
 
     // Process combined Store/Department Dropdown Selection
-    if (selectedStore === "all") {
-      locCodesToFetch = [...AllLoation.map(loc => loc.locCode).filter(c => !DEPT_LOC_CODES.includes(c))];
+    if (isTotalsView(selectedStore)) {
+      locCodesToFetch = [...AllLoation.map(loc => loc.locCode).filter(c => !DEPT_LOC_CODES.includes(c) && inTotalsView(selectedStore, c))];
     } else if (selectedStore === "current") {
       locCodesToFetch = [currentusers.locCode];
     } else if (selectedStore === "multi") {
@@ -683,9 +691,9 @@ const Datewisedaybook = () => {
       locCodesToFetch = [currentusers.locCode];
     }
 
-    if (selectedStore === "all") {
+    if (isTotalsView(selectedStore)) {
       setMultiBranchFetching(true);
-      const storesToFetch = visibleLocations.filter(loc => !DEPT_LOC_CODES.includes(loc.locCode));
+      const storesToFetch = visibleLocations.filter(loc => !DEPT_LOC_CODES.includes(loc.locCode) && inTotalsView(selectedStore, loc.locCode));
       const summaryList = await Promise.all(
         storesToFetch.map(async ({ locCode, locName }) => {
           const totals = await getStoreFooterTotals(locCode, fromDate, toDate);
@@ -1294,9 +1302,9 @@ const Datewisedaybook = () => {
     const tableHtml = printRef.current.innerHTML;
     const w = window.open("", "_blank", "width=900,height=600");
 
-    const storeName = selectedStore === "all" ? "All_Branches" : selectedStore === "multi" ? "Multiple_Branches" : (AllLoation.find(loc => loc.locCode === currentusers.locCode)?.locName || currentusers.locCode || "Store").replace(/[^a-zA-Z0-9]/g, "_");
+    const storeName = isTotalsView(selectedStore) ? TOTALS_VIEWS[selectedStore].replace(/ /g, "_") : selectedStore === "multi" ? "Multiple_Branches" : (AllLoation.find(loc => loc.locCode === currentusers.locCode)?.locName || currentusers.locCode || "Store").replace(/[^a-zA-Z0-9]/g, "_");
     const dateRange = fromDate === toDate ? fromDate : `${fromDate}_to_${toDate}`;
-    const storeLabel = selectedStore === "all" ? "All Branches"
+    const storeLabel = isTotalsView(selectedStore) ? TOTALS_VIEWS[selectedStore]
       : selectedStore === "multi" ? "Multiple Branches"
       : selectedStore === "all_departments" ? "All Departments"
       : (AllLoation.find(loc => loc.locCode === currentusers.locCode)?.locName || currentusers.locCode || "Store");
@@ -2072,10 +2080,16 @@ const Datewisedaybook = () => {
                       options={[
                         { value: "current", label: `Current Store (${currentusers.locCode})` },
                         ...(((currentusers.power || '').toLowerCase() === 'admin' || isClusterManager || isFinancialHead)
-                          ? [{ value: "all", label: "All Stores (Totals)" }]
+                          ? [
+                              { value: "all", label: "All Stores (Totals)" },
+                              ...(visibleLocations.some(s => !DEPT_LOC_CODES.includes(s.locCode) && !isFranchise(s.locCode))
+                                ? [{ value: "direct", label: "Direct Stores (Totals)" }] : []),
+                              ...(visibleLocations.some(s => isFranchise(s.locCode))
+                                ? [{ value: "franchise", label: "Franchise Stores (Totals)" }] : []),
+                            ]
                           : []),
                         ...(((currentusers.power || '').toLowerCase() === 'admin' || isFinancialHead)
-                          ? [{ value: "multi", label: "Multiple Branches" }]
+                          ? [{ value: "multi", label: "Multiple Stores" }]
                           : []),
                         ...(showAction ? [{
                           label: "Departments",
@@ -2090,9 +2104,9 @@ const Datewisedaybook = () => {
                       ]}
                       value={(() => {
                         if (selectedStore === "current") return { value: "current", label: `Current Store (${currentusers.locCode})` };
-                        if (selectedStore === "all") return { value: "all", label: "All Stores (Totals)" };
+                        if (isTotalsView(selectedStore)) return { value: selectedStore, label: `${TOTALS_VIEWS[selectedStore]} (Totals)` };
                         if (selectedStore === "all_departments") return { value: "all_departments", label: "All Departments" };
-                        if (selectedStore === "multi") return { value: "multi", label: "Multiple Branches" };
+                        if (selectedStore === "multi") return { value: "multi", label: "Multiple Stores" };
                         const found = AllLoation.find(s => s.locCode === selectedStore);
                         return found ? { value: found.locCode, label: found.locName } : null;
                       })()}
@@ -2205,9 +2219,9 @@ const Datewisedaybook = () => {
                   {/* Action Buttons Right Side */}
                   <div className="flex items-center gap-3">
                     <CSVLink
-                      data={selectedStore === "all" ? allStoresExportData : (selectedStore === "multi" || selectedStore === "all_departments") ? multiExportData : exportData}
-                      headers={selectedStore === "all" ? allStoresCsvHeaders : (selectedStore === "multi" || selectedStore === "all_departments") ? multiBranchCsvHeaders : headers}
-                      filename={`financial_summary_${selectedStore === "all" ? "All_Branches_Totals" : selectedStore === "all_departments" ? "All_Departments" : selectedStore === "multi" ? "Multiple_Branches" : (AllLoation.find(loc => loc.locCode === currentusers.locCode)?.locName || currentusers.locCode || "Store").replace(/[^a-zA-Z0-9]/g, "_")}_${fromDate === toDate ? fromDate : fromDate + "_to_" + toDate}.csv`}
+                      data={isTotalsView(selectedStore) ? allStoresExportData : (selectedStore === "multi" || selectedStore === "all_departments") ? multiExportData : exportData}
+                      headers={isTotalsView(selectedStore) ? allStoresCsvHeaders : (selectedStore === "multi" || selectedStore === "all_departments") ? multiBranchCsvHeaders : headers}
+                      filename={`financial_summary_${isTotalsView(selectedStore) ? `${TOTALS_VIEWS[selectedStore].replace(/ /g, "_")}_Totals` : selectedStore === "all_departments" ? "All_Departments" : selectedStore === "multi" ? "Multiple_Branches" : (AllLoation.find(loc => loc.locCode === currentusers.locCode)?.locName || currentusers.locCode || "Store").replace(/[^a-zA-Z0-9]/g, "_")}_${fromDate === toDate ? fromDate : fromDate + "_to_" + toDate}.csv`}
                     >
                       <button
                         type="button"
@@ -2235,7 +2249,7 @@ const Datewisedaybook = () => {
             <div ref={printRef}>
               {/* Loading Screen */}
 
-              {selectedStore === "all" ? (
+              {isTotalsView(selectedStore) ? (
                 <div className="bg-white shadow-sm rounded-none border border-gray-200 overflow-hidden">
                   <div style={{ maxHeight: "600px", overflowY: "auto", overflowX: "auto" }}>
                     <table className="w-full border-collapse text-xs" style={{ minWidth: '800px' }}>

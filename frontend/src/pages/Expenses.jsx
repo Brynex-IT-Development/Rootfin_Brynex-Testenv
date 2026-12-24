@@ -9,6 +9,7 @@ import { useSidebar } from "../hooks/useSidebar.js";
 import AssignTargetModal from "../components/AssignTargetModal.jsx";
 import { STORE_EXPENSE_CATEGORIES as baseExpenseCats } from "../data/expenseCategories.js";
 import { BANK_ACCOUNTS, fetchBankAccountOptions } from "../data/bankAccounts.js";
+import StoreBankSelect from "../components/StoreBankSelect.jsx";
 
 const Expenses = () => {
   const isSidebarOpen = useSidebar();
@@ -64,6 +65,8 @@ const Expenses = () => {
   // Cash to Bank: the bank account the cash was deposited into
   const [bankAccountList, setBankAccountList] = useState(BANK_ACCOUNTS);
   const [bankAccount, setBankAccount] = useState("");
+  // Bank set on each store's user (Add New Store / Edit User), by locCode
+  const [storeBanks, setStoreBanks] = useState({});
   const [attachmentFile, setAttachmentFile] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isTargetModalOpen, setIsTargetModalOpen] = useState(false);
@@ -74,7 +77,27 @@ const Expenses = () => {
 
   useEffect(() => {
     fetchBankAccountOptions().then((options) => { if (options) setBankAccountList(options); });
+    fetch(`${baseUrl.baseUrl}user/getAllUsers`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        const map = {};
+        (json?.users || []).forEach((u) => {
+          const lc = String(u?.locCode ?? "").trim();
+          const bank = String(u?.bankName ?? "").trim();
+          if (lc && bank && !map[lc]) map[lc] = bank;
+        });
+        setStoreBanks(map);
+      })
+      .catch(() => {});
   }, []);
+
+  const activeStore = canSelectStore ? selectedStore : currentusers.locCode;
+  const storeBank = storeBanks[String(activeStore ?? "").trim()] || "";
+
+  // Cash to Bank: start with the store's own bank picked (another can still be chosen)
+  useEffect(() => {
+    if (isCashToBank) setBankAccount(storeBank);
+  }, [isCashToBank, storeBank]);
 
   const handleCategoryChange = (val) => {
     const cat = cats.find(c => c.value === val);
@@ -136,7 +159,7 @@ const Expenses = () => {
         alert("Expense recorded successfully!");
         setAmount(""); setCashAmount(""); setBankAmount(""); setUpiAmount("");
         setRemark(""); setAttachmentFile(null); setSubCategory(selectedCategory.subs?.[0] || "");
-        setBankAccount("");
+        setBankAccount(storeBank);
       }
     } catch { alert("Failed to create transaction."); }
     finally { setIsSubmitting(false); }
@@ -308,19 +331,13 @@ const Expenses = () => {
                   <label className="block text-[11px] font-semibold uppercase text-gray-500 mb-2">
                     Bank Account <span className="text-red-500">*</span>
                   </label>
-                  <div className="relative w-full md:w-1/2">
-                    <BsBank2 size={16} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-gray-400" />
-                    <select
+                  <div className="w-full md:w-1/2">
+                    <StoreBankSelect
                       value={bankAccount}
-                      onChange={e => setBankAccount(e.target.value)}
-                      className="w-full appearance-none rounded-xl border border-gray-200 bg-white pl-11 pr-10 py-3 text-[15px] text-gray-900 focus:outline-none focus:border-[#a855f7] focus:ring-1 focus:ring-[#a855f7] cursor-pointer"
-                    >
-                      <option value="">Select Bank Account</option>
-                      {bankAccountList.map(b => (
-                        <option key={b.value} value={b.value}>{b.label}</option>
-                      ))}
-                    </select>
-                    <ChevronDown size={18} className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-gray-400" />
+                      onChange={setBankAccount}
+                      options={bankAccountList}
+                      storeBank={storeBank}
+                    />
                   </div>
                 </div>
               )}

@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import Header from '../components/Header';
 import ChristmasTheme from '../components/ChristmasTheme';
+import StoreGroupFilter from '../components/StoreGroupFilter';
+import { DEPT_CODES, GROUP_FILTERS, resolveStoreFilter } from '../data/storeGroups.js';
 import { CalendarIcon, RefreshCw, HandCoins, Banknote, Receipt, Link2, FileText } from 'lucide-react';
 import { BarChart, Bar, Cell, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 import baseUrl from '../api/api.js';
@@ -36,7 +38,6 @@ const STORE_LIST = [
   { locName: "Z-Perinthalmanna", locCode: "133" },
 ];
 
-const DEPT_CODES = new Set(["759", "102", "101", "858", "103"]);
 
 // TWS gives one cash/razorpay/bank/UPI split for the whole RentOut payment,
 // which covers both the security deposit and the balance payable. Share each
@@ -143,7 +144,9 @@ const Dashboard = ({ isSidebarOpen }) => {
     return d.toISOString().split('T')[0];
   });
 
+  // "all" | "direct" | "franchise" | "departments" | "multiple" | a single locCode
   const [selectedStore, setSelectedStore] = useState("all");
+  const [multiStores, setMultiStores] = useState([]);
   const [storeTotals, setStoreTotals] = useState({});
 
   const [overviewLoading, setOverviewLoading] = useState(true);
@@ -162,6 +165,7 @@ const Dashboard = ({ isSidebarOpen }) => {
   const [pendingStores, setPendingStores] = useState([]);
   const [closedStores, setClosedStores] = useState([]);
   const [lateClosedStores, setLateClosedStores] = useState([]);
+  const [mismatchStores, setMismatchStores] = useState([]);
 
   const abortControllerRef = useRef(null);
 
@@ -247,7 +251,11 @@ const Dashboard = ({ isSidebarOpen }) => {
 
         let closedArr = [];
         let lateArr = [];
+        // Same rule as the Close Report: system closing cash vs physical cash
+        const mismatchDiffs = {};
         (clsRes?.data || []).forEach(c => {
+          const diff = Number(c.cash || 0) - Number(c.Closecash || 0);
+          if (diff !== 0) mismatchDiffs[c.locCode] = diff;
           const created = new Date(c.createdAt || c.date);
           const createdDateStr = `${created.getFullYear()}-${String(created.getMonth() + 1).padStart(2, '0')}-${String(created.getDate()).padStart(2, '0')}`;
           if (createdDateStr > dateTo) {
@@ -259,6 +267,10 @@ const Dashboard = ({ isSidebarOpen }) => {
 
         setClosedStores(STORE_LOC_CODES.filter(lc => closedArr.includes(lc)).map(lc => STORE_LIST.find(s => s.locCode === lc)).filter(Boolean));
         setLateClosedStores(STORE_LOC_CODES.filter(lc => lateArr.includes(lc)).map(lc => STORE_LIST.find(s => s.locCode === lc)).filter(Boolean));
+        setMismatchStores(STORE_LOC_CODES.filter(lc => lc in mismatchDiffs).map(lc => {
+          const store = STORE_LIST.find(s => s.locCode === lc);
+          return store ? { ...store, diff: mismatchDiffs[lc] } : null;
+        }).filter(Boolean));
         setPendingStores(STORE_LOC_CODES.filter(lc => !closedArr.includes(lc) && !lateArr.includes(lc)).map(lc => STORE_LIST.find(s => s.locCode === lc)).filter(Boolean));
       } catch (e) {
         // Silently handle
@@ -540,14 +552,47 @@ const Dashboard = ({ isSidebarOpen }) => {
 
   const sum = (t) => (t?.cash || 0) + (t?.rbl || 0) + (t?.bank || 0) + (t?.upi || 0);
 
-  const isStoreFiltered = selectedStore !== "all" && storeTotals[selectedStore];
-  const activeIncTotals = isStoreFiltered ? storeTotals[selectedStore].incTotals : incTotals;
-  const activeRetTotals = isStoreFiltered ? storeTotals[selectedStore].retTotals : retTotals;
-  const activeExpTotals = isStoreFiltered ? storeTotals[selectedStore].expTotals : expTotals;
-  const activeNetTotals = isStoreFiltered ? storeTotals[selectedStore].netTotals : netTotals;
-  const activeOpeningTotals = isStoreFiltered
-    ? openingBalances.find((balance) => String(balance.locCode) === String(selectedStore)) || { cash: 0, rbl: 0, bank: 0, upi: 0 }
-    : openingBalances.reduce(
+  const retailStores = STORE_LIST.filter(s => !DEPT_CODES.has(s.locCode)).filter(s => {
+    if (isClusterManager && clusterAllowedLocCodes.length > 0) {
+      return clusterAllowedLocCodes.includes(s.locCode);
+    }
+    if (!canSelectStore && currentUser?.locCode) {
+      return s.locCode === currentUser.locCode;
+    }
+    return true;
+  });
+
+  // Departments in the Store filter, for those who can pick any store
+  const deptLocations = canSelectStore && !isClusterManager
+    ? STORE_LIST.filter(s => DEPT_CODES.has(s.locCode))
+    : [];
+
+  const filterLocations = [...retailStores, ...deptLocations];
+  const canPickGroups = canSelectStore || userLocIsDept;
+
+  // The locCodes the Store filter covers; null = All Stores (the overall totals)
+  const selectedCodes = resolveStoreFilter(selectedStore, filterLocations, multiStores);
+  const selectedSet = selectedCodes ? new Set(selectedCodes.map(String)) : null;
+  const inSelection = (locCode) => !selectedSet || selectedSet.has(String(locCode));
+  const isStoreFiltered = !!selectedSet;
+
+  const ZERO = { cash: 0, rbl: 0, bank: 0, upi: 0 };
+  const addTotals = (a, b) => ({
+    cash: a.cash + (b?.cash || 0),
+    rbl: a.rbl + (b?.rbl || 0),
+    bank: a.bank + (b?.bank || 0),
+    upi: a.upi + (b?.upi || 0),
+  });
+  const sumStoreTotals = (key) =>
+    (selectedCodes || []).reduce((acc, lc) => addTotals(acc, storeTotals[lc]?.[key]), ZERO);
+
+  const activeIncTotals = isStoreFiltered ? sumStoreTotals("incTotals") : incTotals;
+  const activeRetTotals = isStoreFiltered ? sumStoreTotals("retTotals") : retTotals;
+  const activeExpTotals = isStoreFiltered ? sumStoreTotals("expTotals") : expTotals;
+  const activeNetTotals = isStoreFiltered ? sumStoreTotals("netTotals") : netTotals;
+  const activeOpeningTotals = openingBalances
+    .filter((balance) => inSelection(balance.locCode))
+    .reduce(
       (totals, balance) => ({
         cash: totals.cash + balance.cash,
         rbl: totals.rbl + balance.rbl,
@@ -569,9 +614,7 @@ const Dashboard = ({ isSidebarOpen }) => {
     upi: activeNetTotals.upi + activeOpeningTotals.upi,
   };
 
-  const openingBalancesForBanks = isStoreFiltered
-    ? openingBalances.filter((balance) => String(balance.locCode) === String(selectedStore))
-    : openingBalances;
+  const openingBalancesForBanks = openingBalances.filter((balance) => inSelection(balance.locCode));
   const bankOverview = Object.values(
     openingBalancesForBanks.reduce((groups, balance) => {
       const name = (storeBanks[balance.locCode] || "").trim().replace(/\s+/g, " ");
@@ -590,27 +633,14 @@ const Dashboard = ({ isSidebarOpen }) => {
     year: "numeric",
   });
 
-  const retailStores = STORE_LIST.filter(s => !DEPT_CODES.has(s.locCode)).filter(s => {
-    if (isClusterManager && clusterAllowedLocCodes.length > 0) {
-      return clusterAllowedLocCodes.includes(s.locCode);
-    }
-    if (!canSelectStore && currentUser?.locCode) {
-      return s.locCode === currentUser.locCode;
-    }
-    return true;
-  });
-
-  // Departments in the Store filter, for those who can pick any store
-  const deptLocations = canSelectStore && !isClusterManager
-    ? STORE_LIST.filter(s => DEPT_CODES.has(s.locCode))
-    : [];
-
   const selectedStoreObj = STORE_LIST.find(s => s.locCode === selectedStore);
-  const selectedStoreName = selectedStoreObj ? selectedStoreObj.locName : "All Stores";
+  const selectedStoreName = GROUP_FILTERS[selectedStore]
+    ? (selectedStore === "multiple" ? `${multiStores.length} ${multiStores.length === 1 ? "store" : "stores"}` : GROUP_FILTERS[selectedStore])
+    : (selectedStoreObj ? selectedStoreObj.locName : "All Stores");
+  // One store picked: the chart shows a single narrow bar group and can't drill down further
+  const isSingleStore = !!selectedCodes && selectedCodes.length === 1;
 
-  const displayedChartData = selectedStore !== "all"
-    ? chartData.filter(d => d.locCode === selectedStore)
-    : chartData;
+  const displayedChartData = chartData.filter(d => inSelection(d.locCode));
 
   let displayedDaybooks = [];
   if (daybookFilter === "All") displayedDaybooks = [
@@ -621,10 +651,9 @@ const Dashboard = ({ isSidebarOpen }) => {
   if (daybookFilter === "Closed") displayedDaybooks = closedStores.map(s => ({ ...s, st: 'closed' }));
   if (daybookFilter === "Not Closed") displayedDaybooks = pendingStores.map(s => ({ ...s, st: 'not' }));
   if (daybookFilter === "Late Closed") displayedDaybooks = lateClosedStores.map(s => ({ ...s, st: 'late' }));
+  if (daybookFilter === "Mismatch") displayedDaybooks = mismatchStores.map(s => ({ ...s, st: 'mismatch' }));
 
-  if (selectedStore !== "all") {
-    displayedDaybooks = displayedDaybooks.filter(s => s.locCode === selectedStore);
-  }
+  displayedDaybooks = displayedDaybooks.filter(s => inSelection(s.locCode));
 
   const isAnyLoading = overviewLoading || financialLoading;
 
@@ -643,34 +672,16 @@ const Dashboard = ({ isSidebarOpen }) => {
           </div>
           <div className="flex flex-wrap items-end gap-3">
             {/* Store Filter */}
-            <div className="flex flex-col">
-              <p className="text-[12px] text-gray-400 mb-2">Store</p>
-              <div className="flex items-center bg-white border border-gray-200 rounded-lg px-3 h-[42px]" style={{ minWidth: '180px' }}>
-                <select
-                  id="dashboard-store-filter"
-                  value={selectedStore}
-                  onChange={e => setSelectedStore(e.target.value)}
-                  className="w-full text-[14px] font-medium text-gray-800 bg-transparent outline-none cursor-pointer"
-                  disabled={!canSelectStore && retailStores.length <= 1}
-                >
-                  {(canSelectStore || userLocIsDept) && <option value="all">All Stores</option>}
-                  {retailStores.map(s => (
-                    <option key={s.locCode} value={s.locCode}>
-                      {s.locName}
-                    </option>
-                  ))}
-                  {deptLocations.length > 0 && (
-                    <optgroup label="Departments">
-                      {deptLocations.map(s => (
-                        <option key={s.locCode} value={s.locCode}>
-                          {s.locName}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                </select>
-              </div>
-            </div>
+            <StoreGroupFilter
+              id="dashboard-store-filter"
+              value={selectedStore}
+              onChange={setSelectedStore}
+              locations={filterLocations}
+              multiStores={multiStores}
+              onMultiChange={setMultiStores}
+              showGroups={canPickGroups}
+              disabled={!canSelectStore && retailStores.length <= 1}
+            />
             {/* From Date */}
             <div className="flex flex-col">
               <p className="text-[12px] text-gray-400 mb-2">From Date</p>
@@ -726,7 +737,7 @@ const Dashboard = ({ isSidebarOpen }) => {
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 sm:gap-0 mb-6 z-10">
                 <div className="flex items-center gap-2">
                   <h3 className="text-[16px] font-bold text-gray-900 tracking-tight">Store Financial Ranking</h3>
-                  {selectedStore !== "all" && (
+                  {isStoreFiltered && (
                     <span className="text-[12px] font-semibold bg-purple-50 text-purple-700 border border-purple-200 px-2.5 py-0.5 rounded-full flex items-center gap-1.5">
                       <span>{selectedStoreName}</span>
                       <button 
@@ -760,7 +771,7 @@ const Dashboard = ({ isSidebarOpen }) => {
                   </div>
 
                   <div className="flex-1 w-full overflow-x-auto relative pb-3 custom-horizontal-scrollbar z-10">
-                    <div className={`${selectedStore !== "all" ? "w-full max-w-sm sm:max-w-md mx-auto" : "min-w-[1000px]"} h-full`}>
+                    <div className={`${isSingleStore ? "w-full max-w-sm sm:max-w-md mx-auto" : displayedChartData.length <= 8 ? "w-full" : "min-w-[1000px]"} h-full`}>
                       <ResponsiveContainer width="100%" height="100%">
                         <BarChart 
                           data={displayedChartData.map(d => {
@@ -779,10 +790,10 @@ const Dashboard = ({ isSidebarOpen }) => {
                               dataKey="income" 
                               fill="#dfbbfd" 
                               radius={[4, 4, 0, 0]} 
-                              maxBarSize={selectedStore === "all" ? 40 : 64}
-                              cursor={selectedStore === "all" ? "pointer" : "default"}
+                              maxBarSize={isSingleStore ? 64 : 40}
+                              cursor={isSingleStore ? "default" : "pointer"}
                               onClick={(entry) => {
-                                if (selectedStore === "all" && entry?.locCode) {
+                                if (!isSingleStore && entry?.locCode) {
                                   setSelectedStore(entry.locCode);
                                 }
                               }}
@@ -793,10 +804,10 @@ const Dashboard = ({ isSidebarOpen }) => {
                               dataKey="expense" 
                               fill="#6a1e9c" 
                               radius={[4, 4, 0, 0]} 
-                              maxBarSize={selectedStore === "all" ? 40 : 64}
-                              cursor={selectedStore === "all" ? "pointer" : "default"}
+                              maxBarSize={isSingleStore ? 64 : 40}
+                              cursor={isSingleStore ? "default" : "pointer"}
                               onClick={(entry) => {
-                                if (selectedStore === "all" && entry?.locCode) {
+                                if (!isSingleStore && entry?.locCode) {
                                   setSelectedStore(entry.locCode);
                                 }
                               }}
@@ -810,7 +821,7 @@ const Dashboard = ({ isSidebarOpen }) => {
                             </Bar>
                           )}
                           {chartFilter === "Expense" && (
-                            <Bar dataKey="expenseLimit" name="Expense Limit" fill="#fb923c" radius={[4, 4, 0, 0]} maxBarSize={selectedStore === "all" ? 40 : 64} />
+                            <Bar dataKey="expenseLimit" name="Expense Limit" fill="#fb923c" radius={[4, 4, 0, 0]} maxBarSize={isSingleStore ? 64 : 40} />
                           )}
                         </BarChart>
                       </ResponsiveContainer>
@@ -832,6 +843,7 @@ const Dashboard = ({ isSidebarOpen }) => {
                     <button onClick={() => setDaybookFilter("Closed")} className={`px-4 py-1.5 rounded-full transition-all ${daybookFilter === "Closed" ? "bg-white shadow-sm font-bold text-gray-800" : "text-gray-400 hover:text-gray-600"}`}>Closed</button>
                     <button onClick={() => setDaybookFilter("Not Closed")} className={`px-4 py-1.5 rounded-full transition-all ${daybookFilter === "Not Closed" ? "bg-white shadow-sm font-bold text-gray-800" : "text-gray-400 hover:text-gray-600"}`}>Not</button>
                     <button onClick={() => setDaybookFilter("Late Closed")} className={`px-4 py-1.5 rounded-full transition-all ${daybookFilter === "Late Closed" ? "bg-white shadow-sm font-bold text-gray-800" : "text-gray-400 hover:text-gray-600"}`}>Late</button>
+                    <button onClick={() => setDaybookFilter("Mismatch")} className={`px-4 py-1.5 rounded-full transition-all ${daybookFilter === "Mismatch" ? "bg-white shadow-sm font-bold text-gray-800" : "text-gray-400 hover:text-gray-600"}`}>Mismatch</button>
                   </div>
                 </div>
                 <div className="flex-1 overflow-y-auto pr-3 space-y-3 custom-vertical-scrollbar">
@@ -842,9 +854,10 @@ const Dashboard = ({ isSidebarOpen }) => {
                       {displayedDaybooks.map((s, i) => {
                         const isClosed = s.st === 'closed';
                         const isLate = s.st === 'late';
-                        const bgClass = isClosed ? 'bg-[#f0fdf4]' : (isLate ? 'bg-[#fffbeb]' : 'bg-[#fff1f2]');
-                        const iconColor = isClosed ? 'text-[#16a34a]' : (isLate ? 'text-[#d97706]' : 'text-[#ef4444]');
-                        const textLabel = isClosed ? 'Closed' : (isLate ? 'Late Closed' : 'Not Closed');
+                        const isMismatch = s.st === 'mismatch';
+                        const bgClass = isMismatch ? 'bg-[#faf5ff]' : isClosed ? 'bg-[#f0fdf4]' : (isLate ? 'bg-[#fffbeb]' : 'bg-[#fff1f2]');
+                        const iconColor = isMismatch ? 'text-[#9333ea]' : isClosed ? 'text-[#16a34a]' : (isLate ? 'text-[#d97706]' : 'text-[#ef4444]');
+                        const textLabel = isMismatch ? `Mismatch ${fmt(s.diff)}` : isClosed ? 'Closed' : (isLate ? 'Late Closed' : 'Not Closed');
                         
                         return (
                           <div key={`${s.locCode}-${i}`} className={`flex justify-between items-center py-2 px-3 rounded-xl ${bgClass}`}>

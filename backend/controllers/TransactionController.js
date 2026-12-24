@@ -112,6 +112,7 @@ export const CreatePayment = async (req, res) => {
       upi,
       paymentMethod,
       bankAccount,
+      toBankAccount,    // Bank to Bank transfers: account the money went to
       transferMode,     // Bank payments: "NEFT" | "IMPS" | "RTGS" | "CHEQUE" (optional)
       locCode,
       quantity,
@@ -150,8 +151,9 @@ export const CreatePayment = async (req, res) => {
 
     /* ───────── decide if we need an invoice ───────── */
     const isMoneyTransfer =
-      type === "money transfer" &&
-      (category === "Cash to Bank" || category === "Bank to Cash");
+      (type === "money transfer" &&
+        (category === "Cash to Bank" || category === "Bank to Cash")) ||
+      (type === "bank transfer" && category === "Bank to Bank");
 
     let finalInvoice = invoiceNo; // keep client’s invoice if sent
 
@@ -191,6 +193,7 @@ export const CreatePayment = async (req, res) => {
       locCode,
       paymentMethod,
       bankAccount: bankAccount || "",
+      toBankAccount: toBankAccount ? String(toBankAccount).trim() : "",
       transferMode: paymentMethod === "bank" && ["NEFT", "IMPS", "RTGS", "CHEQUE"].includes(String(transferMode || "").trim().toUpperCase())
         ? String(transferMode).trim().toUpperCase()
         : "",

@@ -1206,8 +1206,9 @@ const SalesInvoiceCreate = () => {
   const [alert, setAlert] = useState(null); // {message, type: 'error'|'success'|'warning'}
   
   // Function to show better alerts
-  const showStockAlert = (message, type = 'error') => {
-    setAlert({ message, type });
+  // title: the heading that says what went wrong (e.g. "Payment Method Required")
+  const showStockAlert = (message, type = 'error', title) => {
+    setAlert({ message, type, title });
     // Auto-dismiss after 6 seconds
     setTimeout(() => setAlert(null), 6000);
   };
@@ -1674,7 +1675,7 @@ const SalesInvoiceCreate = () => {
       setBulkResults(warehouseFilteredItems);
     } catch (error) {
       console.error("❌ Error loading bulk items:", error);
-      showStockAlert(`Failed to load items: ${error.message}. Please try again.`, 'error');
+      showStockAlert(`Failed to load items: ${error.message}. Please try again.`, 'error', 'Loading Error');
       setBulkResults([]);
     } finally {
       setIsScanning(false);
@@ -1805,7 +1806,7 @@ const SalesInvoiceCreate = () => {
   // Add all selected bulk items to invoice
   const handleAddBulkItems = () => {
     if (selectedBulkItems.length === 0) {
-      showStockAlert("Please select at least one item", 'error');
+      showStockAlert("Please select at least one item", 'error', 'No Items Selected');
       return;
     }
 
@@ -1860,56 +1861,56 @@ const SalesInvoiceCreate = () => {
 
     // Validate required fields
     if (!customer.trim()) {
-      showStockAlert("Please enter a customer name", 'error');
+      showStockAlert("Please enter a customer name", 'error', 'Customer Name Required');
       return;
     }
 
     if (!invoiceNumber.trim()) {
-      showStockAlert("Please enter an invoice number", 'error');
+      showStockAlert("Please enter an invoice number", 'error', 'Invoice Number Required');
       return;
     }
 
     // Validate sales person is required
     if (!salesperson.trim()) {
-      showStockAlert("Please select a sales person", 'error');
+      showStockAlert("Please select a sales person", 'error', 'Sales Person Required');
       return;
     }
 
     // Validate sub category is required
     if (!subCategory.trim()) {
-      showStockAlert("Please select a sub category", 'error');
+      showStockAlert("Please select a sub category", 'error', 'Sub Category Required');
       return;
     }
 
     // Validate that at least one item is added
     if (!lineItems || lineItems.length === 0) {
-      showStockAlert("Please add at least one item to the invoice", 'error');
+      showStockAlert("Please add at least one item to the invoice", 'error', 'No Items Added');
       return;
     }
 
     // Validate payment method is selected
     if (!isSplitPayment && (!paymentMethod || paymentMethod.length === 0)) {
-      showStockAlert("Please select a payment method", 'error');
+      showStockAlert("Please select a payment method", 'error', 'Payment Method Required');
       return;
     }
 
     // Split amounts must add up to exactly the invoice total
     if (isSplitPayment) {
       if (Object.values(splitPaymentAmounts || {}).some((v) => (parseFloat(v) || 0) < 0)) {
-        showStockAlert("Split payment amounts cannot be negative", 'error');
+        showStockAlert("Split payment amounts cannot be negative", 'error', 'Split Payment Error');
         return;
       }
       if (splitExcess > 0) {
         showStockAlert(
           `Split payment amounts (₹${splitPaidTotal.toFixed(2)}) exceed the invoice total (₹${totals.finalTotal}) by ₹${splitExcess.toFixed(2)}`,
-          'error'
+          'error', 'Split Payment Error'
         );
         return;
       }
       if (splitExcess < 0) {
         showStockAlert(
           `Split payment amounts (₹${splitPaidTotal.toFixed(2)}) are less than the invoice total (₹${totals.finalTotal}): ₹${(-splitExcess).toFixed(2)} is still to be split`,
-          'error'
+          'error', 'Split Payment Error'
         );
         return;
       }
@@ -1918,13 +1919,13 @@ const SalesInvoiceCreate = () => {
     // Validate that all line items have required data
     const invalidItems = lineItems.filter(item => !item.item || !item.quantity || parseFloat(item.quantity) <= 0);
     if (invalidItems.length > 0) {
-      showStockAlert("Please ensure all items have valid names and quantities greater than 0", 'error');
+      showStockAlert("Please ensure all items have valid names and quantities greater than 0", 'error', 'Invalid Items');
       return;
     }
 
     const user = getUserInfo();
     if (!user || !user.email) {
-      showStockAlert("User information not found. Please log in again.", 'error');
+      showStockAlert("User information not found. Please log in again.", 'error', 'Login Required');
       return;
     }
 
@@ -1960,7 +1961,7 @@ const SalesInvoiceCreate = () => {
         `${err.itemName}: Trying to add ${err.quantity} pcs but only ${err.available.toFixed(2)} pcs available`
       ).join('\n');
       
-      showStockAlert(errorMessage, 'error');
+      showStockAlert(errorMessage, 'error', 'Stock Validation Error');
       setIsSaving(false);
       return;
     }
@@ -2107,7 +2108,7 @@ const SalesInvoiceCreate = () => {
       }
     } catch (error) {
       console.error("Error saving invoice:", error);
-      showStockAlert(error.message || "Failed to save invoice. Please try again.", 'error');
+      showStockAlert(error.message || "Failed to save invoice. Please try again.", 'error', 'Save Failed');
     } finally {
       setIsSaving(false);
     }
@@ -2369,7 +2370,7 @@ Customer Service Available`;
           
         } catch (error) {
           console.error("Error loading invoice data:", error);
-          showStockAlert("Failed to load invoice data", 'error');
+          showStockAlert("Failed to load invoice data", 'error', 'Loading Error');
         }
       };
       
@@ -2483,7 +2484,7 @@ Customer Service Available`;
   const handleAddSalesPerson = async () => {
     // Validate visible fields first - only Name and Employee ID
     if (!newSalesPerson.firstName.trim() || !newSalesPerson.employeeId.trim()) {
-      showStockAlert("Please fill all required fields (Name and Employee ID)", 'error');
+      showStockAlert("Please fill all required fields (Name and Employee ID)", 'error', 'Sales Person Details Required');
       return;
     }
 
@@ -2491,7 +2492,7 @@ Customer Service Available`;
     const branchLocCode = getLocCodeForBranch(branch);
     
     if (!branchLocCode) {
-      showStockAlert(`Unable to determine location code for branch: ${branch}. Please contact administrator.`, 'error');
+      showStockAlert(`Unable to determine location code for branch: ${branch}. Please contact administrator.`, 'error', 'Sales Person Error');
       return;
     }
 
@@ -2579,13 +2580,13 @@ Customer Service Available`;
             
             if (!storeIdToUse) {
               console.error(`Store exists but could not find it for branch: ${branch}`);
-              showStockAlert(`Store exists but could not be located. Please refresh the page or contact administrator.`, 'error');
+              showStockAlert(`Store exists but could not be located. Please refresh the page or contact administrator.`, 'error', 'Sales Person Error');
               return;
             }
           } else {
             console.error(`Failed to create store:`, storeData);
             const errorMsg = storeData.message || storeData.errors || storeData.error || 'Please contact administrator.';
-            showStockAlert(`Unable to create store for branch: ${branch}. ${errorMsg}`, 'error');
+            showStockAlert(`Unable to create store for branch: ${branch}. ${errorMsg}`, 'error', 'Sales Person Error');
             return;
           }
         }
@@ -2594,18 +2595,18 @@ Customer Service Available`;
       // Validate storeId is a valid UUID format
       if (!storeIdToUse || typeof storeIdToUse !== 'string') {
         console.error(`Invalid store ID format: ${storeIdToUse}`);
-        showStockAlert("Invalid store ID format. Please contact administrator.", 'error');
+        showStockAlert("Invalid store ID format. Please contact administrator.", 'error', 'Sales Person Error');
         return;
       }
       
     } catch (error) {
       console.error("Error creating/fetching store:", error);
-      showStockAlert(`Unable to find or create store for branch: ${branch}. ${error.message || 'Please contact administrator.'}`, 'error');
+      showStockAlert(`Unable to find or create store for branch: ${branch}. ${error.message || 'Please contact administrator.'}`, 'error', 'Sales Person Error');
       return;
     }
 
     if (!storeIdToUse) {
-      showStockAlert("Store information is missing. Please refresh the page or contact administrator.", 'error');
+      showStockAlert("Store information is missing. Please refresh the page or contact administrator.", 'error', 'Sales Person Error');
       return;
     }
 
@@ -2673,11 +2674,11 @@ Customer Service Available`;
       } else {
         console.error("Failed to create sales person:", data);
         const errorMessage = data.message || data.error || "Failed to create sales person";
-        showStockAlert(errorMessage, 'error');
+        showStockAlert(errorMessage, 'error', 'Sales Person Error');
       }
     } catch (error) {
       console.error("Error creating sales person:", error);
-      showStockAlert("Error creating sales person: " + (error.message || "Unknown error"), 'error');
+      showStockAlert("Error creating sales person: " + (error.message || "Unknown error"), 'error', 'Sales Person Error');
     }
   };
 
@@ -2726,7 +2727,7 @@ Customer Service Available`;
       }
     } catch (error) {
       console.error("Error deleting sales person:", error);
-      showStockAlert("Error deleting sales person: " + (error.message || "Unknown error"), 'error');
+      showStockAlert("Error deleting sales person: " + (error.message || "Unknown error"), 'error', 'Sales Person Error');
     }
   };
 
@@ -2882,7 +2883,7 @@ Customer Service Available`;
           inOtherRows > 0
             ? `⚠️ ${name}: Only ${availableStock.toFixed(2)} pcs available and ${inOtherRows} already added in other rows`
             : `⚠️ ${name}: Only ${availableStock.toFixed(2)} pcs available`,
-          'warning'
+          'warning', 'Low Stock'
         );
       }
 
@@ -3106,7 +3107,7 @@ Customer Service Available`;
       // Use already loaded bulkItems instead of fetching again
       if (bulkItems.length === 0) {
         console.log("⚠️ No items loaded yet");
-        showStockAlert("Items are still loading. Please wait.", 'warning');
+        showStockAlert("Items are still loading. Please wait.", 'warning', 'Please Wait');
         return;
       }
       
@@ -3131,7 +3132,7 @@ Customer Service Available`;
             // Check if incrementing would exceed available stock
             const currentQuantity = prev[existingIndex].quantity;
             if (currentQuantity >= availableStock) {
-              showStockAlert(`❌ Cannot add more. Only ${availableStock} pcs available for ${foundItem.itemName}`, 'error');
+              showStockAlert(`❌ Cannot add more. Only ${availableStock} pcs available for ${foundItem.itemName}`, 'error', 'Stock Validation Error');
               return prev;
             }
             
@@ -3146,7 +3147,7 @@ Customer Service Available`;
           } else {
             // Check if we can add at least 1 item
             if (availableStock <= 0) {
-              showStockAlert(`❌ No stock available for ${foundItem.itemName}`, 'error');
+              showStockAlert(`❌ No stock available for ${foundItem.itemName}`, 'error', 'Out of Stock');
               return prev;
             }
             
@@ -3162,17 +3163,17 @@ Customer Service Available`;
         });
       } else {
         console.log(`❌ Item not found for SKU: "${scannedCode}"`);
-        showStockAlert(`Item with SKU "${scannedCode}" not found`, 'error');
+        showStockAlert(`Item with SKU "${scannedCode}" not found`, 'error', 'Item Not Found');
       }
     } catch (error) {
       console.error("Error processing bulk scan:", error);
-      showStockAlert("Error finding item. Please try again.", 'error');
+      showStockAlert("Error finding item. Please try again.", 'error', 'Item Not Found');
     }
   };
   
   const handleBulkAddItems = () => {
     if (bulkScannedItems.length === 0) {
-      showStockAlert("Please scan at least one item", 'error');
+      showStockAlert("Please scan at least one item", 'error', 'No Items Scanned');
       return;
     }
     
@@ -3282,7 +3283,7 @@ Customer Service Available`;
   // Handle saving new tax
   const handleSaveNewTax = () => {
     if (!newTax.name || !newTax.rate) {
-      showStockAlert("Please fill in Tax Name and Rate", 'error');
+      showStockAlert("Please fill in Tax Name and Rate", 'error', 'Tax Details Required');
       return;
     }
     const taxOption = {
@@ -3340,7 +3341,7 @@ Customer Service Available`;
             </div>
             <div className="flex-1">
               <p className="font-semibold text-sm mb-1">
-                {alert.type === 'error' ? 'Stock Validation Error' : alert.type === 'success' ? 'Success' : 'Warning'}
+                {alert.title || (alert.type === 'error' ? 'Error' : alert.type === 'success' ? 'Success' : 'Warning')}
               </p>
               <p className="text-sm whitespace-pre-wrap">{alert.message}</p>
             </div>
@@ -4885,7 +4886,7 @@ Customer Service Available`;
                                 const limitedQty = Math.min(Math.max(1, qty), availableStock);
                                 
                                 if (qty > availableStock) {
-                                  showStockAlert(`⚠️ Only ${availableStock.toFixed(2)} pcs available`, 'warning');
+                                  showStockAlert(`⚠️ Only ${availableStock.toFixed(2)} pcs available`, 'warning', 'Low Stock');
                                 }
                                 
                                 setBulkScannedItems(prev => {
@@ -4906,7 +4907,7 @@ Customer Service Available`;
                                 const availableStock = getBulkFreeStock(scanned.item);
 
                                 if (scanned.quantity >= availableStock) {
-                                  showStockAlert(`⚠️ Only ${availableStock.toFixed(2)} pcs available`, 'warning');
+                                  showStockAlert(`⚠️ Only ${availableStock.toFixed(2)} pcs available`, 'warning', 'Low Stock');
                                   return;
                                 }
                                 

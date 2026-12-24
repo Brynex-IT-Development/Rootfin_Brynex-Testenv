@@ -189,7 +189,7 @@ const buildMenu = (user, { isAdminOrSuperAdmin, isClusterManager, isFinancialHea
     if (isFinancialHead) {
         return {
             rail: [dashboard, financialSummary, recordExpense, reports(true, true, true), purchase, ledgers, income],
-            account: [adminClose, lateClosures, navLink("expenses", "All Expenses", Receipt, "/expenses")],
+            account: [adminClose, lateClosures, navLink("expenses", "Branch Expenses", Receipt, "/expenses")],
         };
     }
 
@@ -211,7 +211,7 @@ const buildMenu = (user, { isAdminOrSuperAdmin, isClusterManager, isFinancialHea
     const account = [
         seesAdminTools && isAdminOrSuperRole && adminClose,
         seesAdminTools && isAdminOrSuperRole && lateClosures,
-        navLink("expenses", "All Expenses", Receipt, "/expenses"),
+        navLink("expenses", "Branch Expenses", Receipt, "/expenses"),
         seesAdminTools && isAdminOrSuperRole && navGroup("manage-users", "Manage Users", Users, MANAGE_USERS_LINKS, ["/manage-users/"]),
     ].filter(Boolean);
     return { rail, account };

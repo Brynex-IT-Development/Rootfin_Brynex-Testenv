@@ -5,6 +5,8 @@ import Headers from "../components/Header.jsx";
 import baseUrl from "../api/api";
 import useSidebar from "../hooks/useSidebar";
 import ledgerStores from "../data/ledgerStores.js";
+import StoreGroupFilter from "../components/StoreGroupFilter.jsx";
+import { GROUP_FILTERS, isGroupFilter, resolveStoreFilter } from "../data/storeGroups.js";
 import { STORE_EXPENSE_CATEGORIES } from "../data/expenseCategories.js";
 
 const API = baseUrl?.baseUrl?.replace(/\/$/, "") || "http://localhost:7000";
@@ -226,7 +228,9 @@ export default function ExpenseCapReport() {
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
   const [monthIndex, setMonthIndex] = useState(now.getMonth());
-  const [store, setStore] = useState(""); // "" = every store in view
+  // Store filter: "all" | "direct" | "franchise" | "departments" | "multiple" | a locCode
+  const [storeFilter, setStoreFilter] = useState("all");
+  const [multiStores, setMultiStores] = useState([]);
   const [reloadKey, setReloadKey] = useState(0);
 
   const [data, setData] = useState(null);
@@ -247,9 +251,14 @@ export default function ExpenseCapReport() {
   const deptOptions = isClusterManager ? [] : ledgerStores.filter((s) => DEPT_LOC_CODES.includes(s.locCode)).sort(byName);
   const allLabel = isClusterManager ? "All My Stores" : "All (Stores & Departments)";
 
+  // The stores the filter covers (null = all in view); one store = the single-store view
+  const pickedCodes = resolveStoreFilter(storeFilter, [...storeOptions, ...deptOptions], multiStores);
+  const store = pickedCodes && pickedCodes.length === 1 ? pickedCodes[0] : "";
+
   // Stores to ask the server for; "" = all of them
-  const locCodesParam = store || (isClusterManager ? clusterLocCodes.join(",") : "");
-  const noStoresAssigned = isClusterManager && clusterLocCodes.length === 0;
+  const locCodesParam = pickedCodes ? pickedCodes.join(",") : (isClusterManager ? clusterLocCodes.join(",") : "");
+  // Cluster manager with no stores, or Multiple Stores with none ticked: nothing to show
+  const noStoresAssigned = (isClusterManager && clusterLocCodes.length === 0) || (pickedCodes && pickedCodes.length === 0);
 
   useEffect(() => {
     if (noStoresAssigned) {
@@ -306,7 +315,11 @@ export default function ExpenseCapReport() {
 
   const hasRows = report.capped.length > 0 || report.uncapped.length > 0;
   const toggle = (key) => setExpanded((prev) => ({ ...prev, [key]: !prev[key] }));
-  const selectedStoreLabel = store ? storeName(store) : allLabel;
+  const selectedStoreLabel = store
+    ? storeName(store)
+    : storeFilter === "all" ? allLabel
+      : storeFilter === "multiple" ? (pickedCodes || []).map(storeName).join(", ") || "No stores"
+        : isGroupFilter(storeFilter) ? GROUP_FILTERS[storeFilter] : allLabel;
 
   // ---------- Export (Excel / PDF): every row, expanded ----------
   const buildExportHtml = () => {
@@ -386,7 +399,7 @@ export default function ExpenseCapReport() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `Expense_Cap_Report_${month}${store ? `_${store}` : ""}.xls`;
+      a.download = `Expense_Cap_Report_${month}${store ? `_${store}` : storeFilter !== "all" ? `_${storeFilter}` : ""}.xls`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -594,23 +607,21 @@ export default function ExpenseCapReport() {
 
             <div className="flex-1 min-w-[220px] max-w-[360px]">
               <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wider mb-1">Store / Department</label>
-              <div className="relative">
-                <select value={store} onChange={(e) => setStore(e.target.value)} className={selectClass}>
-                  <option value="">{allLabel}</option>
-                  <optgroup label={isClusterManager ? "My Stores" : "Stores"}>
-                    {storeOptions.map((s) => (
-                      <option key={s.locCode} value={s.locCode}>{s.locName}</option>
-                    ))}
-                  </optgroup>
-                  {deptOptions.length > 0 && (
-                    <optgroup label="Departments">
-                      {deptOptions.map((s) => (
-                        <option key={s.locCode} value={s.locCode}>{s.locName}</option>
-                      ))}
-                    </optgroup>
-                  )}
-                </select>
-                <ChevronDown size={14} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-500" />
+              <div>
+                <div className="flex flex-wrap gap-2 [&>div]:flex-1">
+                  <StoreGroupFilter
+                    value={storeFilter}
+                    onChange={setStoreFilter}
+                    locations={[...storeOptions, ...deptOptions]}
+                    multiStores={multiStores}
+                    onMultiChange={setMultiStores}
+                    allLabel={allLabel}
+                    label={null}
+                    boxClassName="relative"
+                    selectClassName={selectClass}
+                    chevronClassName="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-500"
+                  />
+                </div>
               </div>
             </div>
 

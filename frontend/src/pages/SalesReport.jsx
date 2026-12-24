@@ -9,6 +9,8 @@ import { useSearchParams } from "react-router-dom";
 import useSidebar from '../hooks/useSidebar.js';
 import SalesByInvoiceView from '../components/SalesByInvoiceView.jsx';
 import SalesByGroupView from '../components/SalesByGroupView.jsx';
+import StoreGroupFilter from '../components/StoreGroupFilter.jsx';
+import { resolveStoreFilter } from '../data/storeGroups.js';
 
 // Add CSS animations
 const styles = `
@@ -94,7 +96,9 @@ const SalesReport = () => {
   const todayStr = new Date().toISOString().split('T')[0];
   const [fromDate, setFromDate] = useState(todayStr);
   const [toDate, setToDate] = useState(todayStr);
+  // "all" | "direct" | "franchise" | "departments" | "multiple" | a locCode (data/storeGroups.js)
   const [selectedStore, setSelectedStore] = useState("all");
+  const [multiStores, setMultiStores] = useState([]);
   // ?type=by-invoice / ?type=by-group preselects a report (old standalone URLs redirect here)
   const [reportType, setReportType] = useState(() => {
     const t = searchParams.get("type");
@@ -165,6 +169,12 @@ const SalesReport = () => {
     { value: "103", label: "WAREHOUSE" }
   ];
 
+  // Stores this user can pick in the Store filter
+  const filterLocations = storeOptions
+    .filter(s => s.value !== "all")
+    .filter(s => !isClusterManager || clusterAllowedLocCodes.includes(s.value))
+    .map(s => ({ locCode: s.value, locName: s.label }));
+
   const handleReportTypeChange = (type) => {
     if (type === reportType) return;
     setReportType(type);
@@ -199,10 +209,19 @@ const SalesReport = () => {
     try {
       const endpoint = `api/reports/sales/${type}`;
 
+      // A group (Direct / Franchise / Departments / Multiple) goes as locCode=all
+      // plus locCodes=<the group's stores>; one store goes as locCode=<it>
+      const groupCodes = canSelectStore ? resolveStoreFilter(selectedStore, filterLocations, multiStores) : null;
+      if (groupCodes && groupCodes.length === 0) {
+        alert("Please select at least one store.");
+        return;
+      }
+      const singleCode = groupCodes && groupCodes.length === 1 ? groupCodes[0] : null;
       const params = new URLSearchParams({
         dateFrom: fromDate,
         dateTo: toDate,
-        locCode: canSelectStore ? selectedStore : currentUser?.locCode,
+        locCode: !canSelectStore ? currentUser?.locCode : (singleCode || (groupCodes ? "all" : selectedStore)),
+        ...(groupCodes && groupCodes.length > 1 ? { locCodes: groupCodes.join(",") } : {}),
         userId: currentUser?.email || currentUser?.userId,
         isAdmin: isAdmin ? "true" : "false",
         isClusterManager: isClusterManager ? "true" : "false",
@@ -425,28 +444,18 @@ const SalesReport = () => {
                   color: "#495057",
                   fontSize: "14px"
                 }}>Store</label>
-                <Select
-                  options={isClusterManager
-                    ? [{ value: "all", label: "All My Stores" }, ...storeOptions.filter(s => clusterAllowedLocCodes.includes(s.value))]
-                    : storeOptions
-                  }
-                  value={storeOptions.find(s => s.value === selectedStore) || { value: selectedStore, label: selectedStore }}
-                  onChange={(opt) => {
-                    setSelectedStore(opt.value);
-                  }}
-                  isSearchable
-                  placeholder="Select Store..."
-                  styles={{
-                    control: (base, state) => ({
-                      ...base,
-                      borderRadius: "8px",
-                      borderColor: state.isFocused ? "#a855f7" : "#dee2e6",
-                      boxShadow: state.isFocused ? "0 0 0 2px rgba(168,85,247,0.1)" : "none",
-                      padding: "4px 8px",
-                      transition: "all 0.2s ease"
-                    })
-                  }}
-                />
+                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                  <StoreGroupFilter
+                    value={selectedStore}
+                    onChange={setSelectedStore}
+                    locations={filterLocations}
+                    multiStores={multiStores}
+                    onMultiChange={setMultiStores}
+                    allLabel={isClusterManager ? "All My Stores" : "All Stores"}
+                    label={null}
+                    boxClassName="flex items-center bg-white border border-[#dee2e6] rounded-lg px-3 h-[46px] focus-within:border-[#a855f7]"
+                  />
+                </div>
               </div>
             ) : (
               <div>

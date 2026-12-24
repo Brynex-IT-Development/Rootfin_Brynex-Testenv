@@ -583,6 +583,18 @@ export const getInventorySummary = async (req, res) => {
 };
 
 // Get Stock Summary Report
+// Product (group) name and size of a stock item, for the Stock Summary
+// product × size table. Same rules as the Sales by Group report: the item
+// group's name, else the item name without a trailing size ("Tan Loafer - 8" → "Tan Loafer");
+// the size from the item's Size attribute / size field, else that trailing number.
+const SIZE_SUFFIX = /[\s\/\-]+(\d+)$/;
+const stockGroupAndSize = (item) => {
+  const rawName = String(item.itemName || item.name || "").trim();
+  const groupName = item.itemGroupName || item.groupName || rawName.replace(SIZE_SUFFIX, "").trim() || rawName || "Unnamed";
+  const size = String(item.size || "").trim() || (rawName.match(SIZE_SUFFIX) || [])[1] || "N/A";
+  return { groupName, size };
+};
+
 export const getStockSummary = async (req, res) => {
   try {
     const { locCode, warehouse, category, allowedLocCodes } = req.query;
@@ -692,9 +704,13 @@ export const getStockSummary = async (req, res) => {
           
           if (shouldInclude) {
             groupItemsIncluded++;
+            // Size: the value under the group's "Size" attribute, if it has one
+            const sizeAttrIndex = (group.attributeRows || []).findIndex(r => /size/i.test(r?.attribute || ""));
+            const attrSize = sizeAttrIndex >= 0 ? (item.attributeCombination || [])[sizeAttrIndex] : "";
             const standaloneItem = {
               _id: item._id || `${group._id}_${index}`,
               itemName: item.name || "",
+              size: attrSize || "",
               sku: item.sku || "",
               costPrice: item.costPrice || 0,
               sellingPrice: item.sellingPrice || 0,
@@ -822,7 +838,12 @@ export const getStockSummary = async (req, res) => {
       ? normalizedWarehouse
       : null;
 
+    // Product × size pivot of the same stock: { groupName -> { size -> qty } }
+    const groupPivot = {};
+    const sizeSet = new Set();
+
     filteredItems.forEach(item => {
+      const { groupName, size } = stockGroupAndSize(item);
       if (item.warehouseStocks && Array.isArray(item.warehouseStocks)) {
         item.warehouseStocks.forEach(ws => {
           if (restrictToWarehouse && ws.warehouse !== restrictToWarehouse) return;
@@ -846,6 +867,11 @@ export const getStockSummary = async (req, res) => {
             warehouseStockMap[normalizedWsName].totalQuantity += stock;
             warehouseStockMap[normalizedWsName].totalValue += stock * unitPrice;
             warehouseStockMap[normalizedWsName].itemCount++;
+            if (stock !== 0) {
+              if (!groupPivot[groupName]) groupPivot[groupName] = {};
+              groupPivot[groupName][size] = (groupPivot[groupName][size] || 0) + stock;
+              sizeSet.add(size);
+            }
           }
         });
       }
@@ -863,7 +889,24 @@ export const getStockSummary = async (req, res) => {
           grandTotalQuantity: grandQuantity,
           grandTotalValue: grandTotal
         },
-        warehouses: stockSummary.sort((a, b) => b.totalValue - a.totalValue)
+        warehouses: stockSummary.sort((a, b) => b.totalValue - a.totalValue),
+        // Same shape as the Sales by Group report: { sizes, rows: [{ groupName, sizes, total }] }
+        byGroup: {
+          sizes: [...sizeSet].sort((a, b) => {
+            const na = Number(a), nb = Number(b);
+            if (!isNaN(na) && !isNaN(nb)) return na - nb;
+            if (!isNaN(na)) return -1;
+            if (!isNaN(nb)) return 1;
+            return a.localeCompare(b);
+          }),
+          rows: Object.entries(groupPivot)
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([groupName, sizeCounts]) => ({
+              groupName,
+              sizes: sizeCounts,
+              total: Object.values(sizeCounts).reduce((sum, v) => sum + v, 0),
+            })),
+        },
       }
     });
   } catch (error) {
