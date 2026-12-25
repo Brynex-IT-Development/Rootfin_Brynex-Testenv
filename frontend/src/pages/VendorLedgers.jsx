@@ -6,9 +6,9 @@ import { useSidebar } from "../hooks/useSidebar.js";
 import DownloadCsvButton from "../components/DownloadCsvButton.jsx";
 import { downloadCsv, csvDate, csvAmount, filenamePart } from "../utils/csvExport.js";
 
-// Where a row comes from. Credit = bills and typed-in entries (owed to the
-// vendor); Debit = purchase returns and vendor payments. Balance = Credit −
-// Debit, running per vendor (worked out on the server).
+// Where a row comes from. Debit = bills and typed-in entries (owed to the
+// vendor); Credit = purchase returns and vendor payments. Balance = Debit −
+// Credit of each row on its own (worked out on the server).
 const TYPE_LABEL = {
   entry: "Ledger entry",
   bill: "Bill",
@@ -105,7 +105,7 @@ const VendorLedgers = () => {
         const c = Number(r.credit) || 0;
         acc.totalDebit += d;
         acc.totalCredit += c;
-        acc.totalBalance += c - d;
+        acc.totalBalance += d - c;
         return acc;
       },
       { totalDebit: 0, totalCredit: 0, totalBalance: 0 }
@@ -271,9 +271,9 @@ const VendorLedgers = () => {
                   <th className="py-4 px-6">LOCATION</th>
                   <th className="py-4 px-6">REFERENCE</th>
                   <th className="py-4 px-6">DUE DATE</th>
-                  <th className="py-4 px-6" title="Purchase returns (on their bill's row when made against a bill) and vendor payments">DEBIT (₹)</th>
-                  <th className="py-4 px-6" title="Bills and ledger entries (owed to the vendor)">CREDIT (₹)</th>
-                  <th className="py-4 px-6" title="Credit − Debit, running per vendor">BALANCE</th>
+                  <th className="py-4 px-6" title="Bills and ledger entries (owed to the vendor)">DEBIT (₹)</th>
+                  <th className="py-4 px-6" title="Purchase returns and vendor payments (on their bill's row when made against a bill)">CREDIT (₹)</th>
+                  <th className="py-4 px-6" title="Debit − Credit of this row (the total row gives the overall balance)">BALANCE</th>
                   <th className="py-4 px-6"></th>
                 </tr>
               </thead>
@@ -308,9 +308,9 @@ const VendorLedgers = () => {
                           {TYPE_LABEL[row.type] || ""}
                           {row.billNumber ? ` · Bill ${row.billNumber}` : ""}
                         </div>
-                        {row.type === "bill" && row.returns?.length > 0 && (
-                          <div className="text-xs text-[#9B48D7]" title="Purchase returns against this bill (in Debit)">
-                            Returned: {row.returns.map((r) => `${r.creditNoteNumber} (${formatCurrency(r.amount)})`).join(", ")}
+                        {row.type === "bill" && row.payments?.length > 0 && (
+                          <div className="text-xs text-[#9B48D7]" title="Payments made against this bill (in Credit)">
+                            Paid: {row.payments.map((p) => `${p.reference || "Payment"} (${formatCurrency(p.amount)})`).join(", ")}
                           </div>
                         )}
                       </td>

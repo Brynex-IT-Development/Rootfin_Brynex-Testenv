@@ -178,6 +178,44 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
   const vendorOptions = vendors.map((v) => ({ value: v.id, label: v.name }));
   const selectedVendorObj = vendors.find((v) => v.id === selectedVendor);
 
+  // Bill (optional, Vendor only): the vendor's bills that still have something
+  // to pay (bill total - returns - payments against it). Fully paid bills are
+  // not listed.
+  const [openBills, setOpenBills] = useState([]);
+  const [billsLoading, setBillsLoading] = useState(false);
+  const [selectedBillId, setSelectedBillId] = useState("");
+  const selectedBill = openBills.find((b) => b._id === selectedBillId);
+  const formatRupees = (n) => `₹${Number(n || 0).toLocaleString("en-IN")}`;
+  const billOptions = openBills.map((b) => ({
+    value: b._id,
+    label: `${b.billNumber || "Bill"} · Due ${formatRupees(b.due)}${b.due !== b.total ? ` of ${formatRupees(b.total)}` : ""}`,
+  }));
+
+  useEffect(() => {
+    setSelectedBillId("");
+    setOpenBills([]);
+    if (!selectedVendorObj) return;
+    let cancelled = false;
+    setBillsLoading(true);
+    const params = new URLSearchParams({ vendorId: selectedVendorObj.id, vendorName: selectedVendorObj.name });
+    fetch(`${baseUrl.baseUrl}api/vendor-ledgers/open-bills?${params}`)
+      .then((res) => (res.ok ? res.json() : { data: [] }))
+      .then((json) => !cancelled && setOpenBills(json.data || []))
+      .catch((err) => console.error("Failed to load vendor bills:", err))
+      .finally(() => !cancelled && setBillsLoading(false));
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedVendorObj?.id]);
+
+  const handleBillChange = (id) => {
+    setSelectedBillId(id);
+    const bill = openBills.find((b) => b._id === id);
+    // Fill in what is still due on the bill (can be changed for a part payment)
+    if (bill) setAmount(String(bill.due));
+  };
+
   // Tenant (only for Building Rent) — tenants come from Ledgers → Rent Ledgers
   const [tenantId, setTenantId] = useState("");
   const [tenants, setTenants] = useState([]);
@@ -646,6 +684,14 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
       return;
     }
 
+    if (isVendor && selectedBill && parseFloat(amount) > selectedBill.due + 0.009) {
+      setStatusMessage({
+        type: "error",
+        text: `Amount is more than the ${formatRupees(selectedBill.due)} still due on bill ${selectedBill.billNumber}.`,
+      });
+      return;
+    }
+
     if (isInvestorEntry && !selectedInvestor) {
       setStatusMessage({ type: "error", text: "Please select an Investor." });
       return;
@@ -712,6 +758,8 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
       tenantName: isBuildingRent && selectedTenant ? selectedTenant.name : undefined,
       vendorId: isVendor && selectedVendorObj ? selectedVendorObj.id : undefined,
       vendorName: isVendor && selectedVendorObj ? selectedVendorObj.name : undefined,
+      billId: isVendor && selectedBill ? selectedBill._id : undefined,
+      billNumber: isVendor && selectedBill ? selectedBill.billNumber : undefined,
       investorId: isInvestorEntry && selectedInvestor ? selectedInvestor._id : undefined,
       investorName: isInvestorEntry && selectedInvestor ? selectedInvestor.name : undefined,
       periodDate: needsLedgerDate ? ledgerDate : undefined,
@@ -1041,6 +1089,33 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
                 )
               )}
             </div>
+
+            {/* Bill (optional, Vendor only) */}
+            {isVendor && selectedVendorObj && (
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 tracking-wide mb-2 uppercase">
+                  Bill <span className="text-gray-400 font-normal normal-case">(Optional)</span>
+                </label>
+                <SearchableSelect
+                  value={selectedBillId}
+                  onChange={handleBillChange}
+                  options={billOptions}
+                  placeholder={
+                    billsLoading ? "Loading bills..." : billOptions.length ? "Select Bill" : "No bills to pay"
+                  }
+                  searchPlaceholder="Search bill number..."
+                  disabled={billsLoading || billOptions.length === 0}
+                  icon={FileText}
+                />
+                <p className="mt-1.5 text-[11px] text-gray-400">
+                  {selectedBill
+                    ? `Due ${formatRupees(selectedBill.due)} (bill ${formatRupees(selectedBill.total)}${selectedBill.returned ? `, returned ${formatRupees(selectedBill.returned)}` : ""}${selectedBill.paid ? `, paid ${formatRupees(selectedBill.paid)}` : ""}).`
+                    : billsLoading || billOptions.length
+                      ? "Only bills with an amount still to pay are listed."
+                      : "This vendor has no bills with an amount still to pay."}
+                </p>
+              </div>
+            )}
 
             {/* Branch */}
             <div>

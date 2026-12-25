@@ -153,6 +153,9 @@ const transactionSchema = new mongoose.Schema(
     /* Vendor expenses: the vendor (from Purchase → Vendors) this payment is for */
     vendorId:     { type: mongoose.Schema.Types.ObjectId, ref: "Vendor", default: null },
     vendorName:   { type: String, default: "" },
+    /* Optional: the vendor's bill (Purchase → Bills) this payment settles */
+    billId:       { type: mongoose.Schema.Types.ObjectId, ref: "Bill", default: null },
+    billNumber:   { type: String, default: "" },
 
     /* Investors withdrawal / Investors Distribution expenses: the investor (from
        Ledgers → Investor Ledger). Shows as a withdrawal / payment on its date. */
