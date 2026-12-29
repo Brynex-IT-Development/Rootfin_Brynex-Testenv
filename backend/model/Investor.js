@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 
-// One document per investor per store: the same person investing in another
-// store gets another document with the same investorCode and name.
+// One document per investment: the same person investing in another store, or
+// again in the same store, gets another document with the same investorCode and name.
 // Withdrawals and distribution payments are not stored here: they come from
 // Record Expense → Indirect Expense ("Investors withdrawal" / "Investors
 // Distribution"), see controllers/InvestorLedgerController.js.
@@ -41,16 +41,16 @@ const investorSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-// One investment per investor per store
-investorSchema.index({ investorCode: 1, locCode: 1 }, { unique: true });
+// Not unique: an investor can invest in the same store more than once
+investorSchema.index({ investorCode: 1, locCode: 1, investmentDate: 1 });
 investorSchema.index({ investmentDate: -1 });
 investorSchema.index({ locCode: 1 });
 
 const Investor = mongoose.model("Investor", investorSchema);
 
-// Investor IDs used to be unique on their own (index "investorCode_1"), which
-// blocks adding the same investor to a second store. syncIndexes drops that old
-// index and builds the ones above; it is a no-op once they match.
+// Older unique indexes ("investorCode_1", then "investorCode_1_locCode_1") block
+// adding the same investor again. syncIndexes drops them and builds the ones
+// above; it is a no-op once they match.
 const syncInvestorIndexes = () =>
   Investor.syncIndexes().catch((err) => console.warn("Investor index sync failed:", err.message));
 if (mongoose.connection.readyState === 1) syncInvestorIndexes();

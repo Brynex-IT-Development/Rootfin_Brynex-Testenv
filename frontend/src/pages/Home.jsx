@@ -640,7 +640,11 @@ const Dashboard = ({ isSidebarOpen }) => {
   // One store picked: the chart shows a single narrow bar group and can't drill down further
   const isSingleStore = !!selectedCodes && selectedCodes.length === 1;
 
-  const displayedChartData = chartData.filter(d => inSelection(d.locCode));
+  // The income bar includes the opening balance, as the Income card does
+  const openingByStore = new Map(openingBalances.map((balance) => [String(balance.locCode), sum(balance)]));
+  const displayedChartData = chartData
+    .filter(d => inSelection(d.locCode))
+    .map(d => ({ ...d, income: d.income + (openingByStore.get(String(d.locCode)) || 0) }));
 
   let displayedDaybooks = [];
   if (daybookFilter === "All") displayedDaybooks = [

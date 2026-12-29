@@ -1,13 +1,45 @@
 import PurchaseReceive from "../model/PurchaseReceive.js";
+import { exactWarehouseName } from "../utils/warehouseName.js";
 import PurchaseOrder from "../model/PurchaseOrder.js";
 import ShoeItem from "../model/ShoeItem.js";
 import ItemGroup from "../model/ItemGroup.js";
 import { nextPurchaseReceive } from "../utils/nextPurchaseReceive.js";
 import { updateMonthlyStockForPurchase } from "../utils/monthlyStockTracking.js";
 
+// Stores by locCode, used to find the warehouse a receive goes into
+const fallbackLocations = [
+  { locName: "Warehouse", locCode: "858" },
+  { locName: "G-Edappally", locCode: "702" },
+  { locName: "HEAD OFFICE01", locCode: "759" },
+  { locName: "SG-Trivandrum", locCode: "700" },
+  { locName: "Z-Edapally", locCode: "144" },
+  { locName: "Z-Edappal", locCode: "100" },
+  { locName: "Z-Perinthalmanna", locCode: "133" },
+  { locName: "Z-Kottakkal", locCode: "122" },
+  { locName: "G-Kottayam", locCode: "701" },
+  { locName: "G-Perumbavoor", locCode: "703" },
+  { locName: "G-Thrissur", locCode: "704" },
+  { locName: "G-Chavakkad", locCode: "706" },
+  { locName: "G-Calicut", locCode: "712" },
+  { locName: "G-Vadakara", locCode: "708" },
+  { locName: "G-Edappal", locCode: "707" },
+  { locName: "G-Perinthalmanna", locCode: "709" },
+  { locName: "G-Kottakkal", locCode: "711" },
+  { locName: "G-Manjeri", locCode: "710" },
+  { locName: "G-Palakkad", locCode: "705" },
+  { locName: "G-Kalpetta", locCode: "717" },
+  { locName: "G-Kannur", locCode: "716" },
+  { locName: "G-Mg Road", locCode: "718" },
+  { locName: "Production", locCode: "101" },
+  { locName: "Office", locCode: "102" },
+];
+
 // Helper function to map locName to warehouse name (same as other controllers)
 const mapLocNameToWarehouse = (locName) => {
   if (!locName) return "Warehouse";
+  
+  const exactName = exactWarehouseName(locName);
+  if (exactName) return exactName;
   
   // Handle special cases first - normalize all Edapally variations to "Edapally Branch"
   const locNameLower = locName.toLowerCase().trim();
@@ -801,33 +833,6 @@ export const createPurchaseReceive = async (req, res) => {
       console.log(`📍 Admin email detected (${userId}), using warehouse: "Warehouse" (ignoring locCode)`);
     } else {
       // For other users, determine warehouse from locCode
-       const fallbackLocations = [
-       
-        { "locName": "Warehouse", "locCode": "858" },
-        { "locName": "G-Edappally", "locCode": "702" },
-        { "locName": "HEAD OFFICE01", "locCode": "759" },
-        { "locName": "SG-Trivandrum", "locCode": "700" },
-         { "locName": "Z-Edapally", "locCode": "144" },
-        { "locName": "Z-Edappal", "locCode": "100" },
-        { "locName": "Z-Perinthalmanna", "locCode": "133" },
-        { "locName": "Z-Kottakkal", "locCode": "122" },
-        { "locName": "G-Kottayam", "locCode": "701" },
-        { "locName": "G-Perumbavoor", "locCode": "703" },
-        { "locName": "G-Thrissur", "locCode": "704" },
-        { "locName": "G-Chavakkad", "locCode": "706" },
-        { "locName": "G-Calicut", "locCode": "712" },
-        { "locName": "G-Vadakara", "locCode": "708" },
-        { "locName": "G-Edappal", "locCode": "707" },
-        { "locName": "G-Perinthalmanna", "locCode": "709" },
-        { "locName": "G-Kottakkal", "locCode": "711" },
-        { "locName": "G-Manjeri", "locCode": "710" },
-        { "locName": "G-Palakkad", "locCode": "705" },
-        { "locName": "G-Kalpetta", "locCode": "717" },
-        { "locName": "G-Kannur", "locCode": "716" },
-        { "locName": "G-Mg Road", "locCode": "718" },
-        { "locName": "Production", "locCode": "101" },
-        { "locName": "Office", "locCode": "102" }
-    ];
       
       const userLocCode = receiveData.locCode || "";
       
@@ -1041,7 +1046,7 @@ export const createPurchaseReceive = async (req, res) => {
     console.error("Create purchase receive error:", error);
     if (error.code === 11000) {
       // Double check in case of race condition
-      const existingReceive = await PurchaseReceive.findOne({ receiveNumber: receiveData.receiveNumber });
+      const existingReceive = await PurchaseReceive.findOne({ receiveNumber: req.body.receiveNumber });
       if (existingReceive) {
         return res.status(409).json({ 
           message: "Receive number already exists",
@@ -1150,6 +1155,39 @@ export const updatePurchaseReceive = async (req, res) => {
     console.log(`   Old status: ${oldStatus}, New status: ${newStatus}`);
     console.log(`   Old items: ${oldItems.length}, New items: ${newItems.length}`);
     
+    // Worked out before saving, so a failure here cannot leave the receive saved as
+    // "received" without its stock being added.
+    // Determine target warehouse from user's email or locCode (same as createPurchaseReceive)
+    // Admin email (officebrynex@gmail.com) always uses "Warehouse" regardless of locCode
+    const adminEmails = ['officebrynex@gmail.com'];
+    const userId = receiveData.userId || oldPurchaseReceive.userId || "";
+    const isAdminEmail = userId && typeof userId === 'string' && adminEmails.some(email => userId.toLowerCase() === email.toLowerCase());
+    
+    let targetWarehouse = "Warehouse"; // Default
+    
+    if (isAdminEmail) {
+      // Admin email always uses "Warehouse" - has access to all stores
+      targetWarehouse = "Warehouse";
+      console.log(`📍 Admin email detected (${userId}), using warehouse: "Warehouse" (ignoring locCode)`);
+    } else {
+      // For other users, determine warehouse from locCode
+      
+      const userLocCode = receiveData.locCode || oldPurchaseReceive.locCode || "";
+      
+      if (userLocCode) {
+        const location = fallbackLocations.find(loc => loc.locCode === userLocCode);
+        if (location) {
+          targetWarehouse = mapLocNameToWarehouse(location.locName);
+          console.log(`📍 Determined warehouse from locCode ${userLocCode}: "${location.locName}" -> "${targetWarehouse}"`);
+        } else {
+          console.log(`⚠️ locCode ${userLocCode} not found in fallback locations, using default "Warehouse"`);
+        }
+      } else {
+        console.log(`⚠️ No locCode provided, using default "Warehouse"`);
+      }
+    }
+    receiveData.toWarehouse = targetWarehouse;
+    
     // Update the purchase receive
     const purchaseReceive = await PurchaseReceive.findByIdAndUpdate(
       id,
@@ -1216,36 +1254,6 @@ export const updatePurchaseReceive = async (req, res) => {
     
     console.log(`   Old status: ${oldStatus}, Final new status: ${finalNewStatus}`);
     console.log(`   Old items: ${oldItems.length}, New items: ${newItems.length}`);
-    
-    // Determine target warehouse from user's email or locCode (same as createPurchaseReceive)
-    // Admin email (officebrynex@gmail.com) always uses "Warehouse" regardless of locCode
-    const adminEmails = ['officebrynex@gmail.com'];
-    const userId = receiveData.userId || purchaseReceive.userId || "";
-    const isAdminEmail = userId && typeof userId === 'string' && adminEmails.some(email => userId.toLowerCase() === email.toLowerCase());
-    
-    let targetWarehouse = "Warehouse"; // Default
-    
-    if (isAdminEmail) {
-      // Admin email always uses "Warehouse" - has access to all stores
-      targetWarehouse = "Warehouse";
-      console.log(`📍 Admin email detected (${userId}), using warehouse: "Warehouse" (ignoring locCode)`);
-    } else {
-      // For other users, determine warehouse from locCode
-      
-      const userLocCode = receiveData.locCode || purchaseReceive.locCode || "";
-      
-      if (userLocCode) {
-        const location = fallbackLocations.find(loc => loc.locCode === userLocCode);
-        if (location) {
-          targetWarehouse = mapLocNameToWarehouse(location.locName);
-          console.log(`📍 Determined warehouse from locCode ${userLocCode}: "${location.locName}" -> "${targetWarehouse}"`);
-        } else {
-          console.log(`⚠️ locCode ${userLocCode} not found in fallback locations, using default "Warehouse"`);
-        }
-      } else {
-        console.log(`⚠️ No locCode provided, using default "Warehouse"`);
-      }
-    }
     
     // Handle stock updates if status is "received" or "partially_received"
     if ((finalNewStatus === "received" || finalNewStatus === "partially_received") && newItems && newItems.length > 0) {
@@ -1563,33 +1571,6 @@ export const sendPurchaseReceive = async (req, res) => {
       targetWarehouse = "Warehouse";
       console.log(`📍 Admin email detected (${userId}), using warehouse: "Warehouse" (ignoring locCode)`);
     } else {
-       const fallbackLocations = [
-       
-        { "locName": "Warehouse", "locCode": "858" },
-        { "locName": "G-Edappally", "locCode": "702" },
-        { "locName": "HEAD OFFICE01", "locCode": "759" },
-        { "locName": "SG-Trivandrum", "locCode": "700" },
-         { "locName": "Z-Edapally", "locCode": "144" },
-        { "locName": "Z-Edappal", "locCode": "100" },
-        { "locName": "Z-Perinthalmanna", "locCode": "133" },
-        { "locName": "Z-Kottakkal", "locCode": "122" },
-        { "locName": "G-Kottayam", "locCode": "701" },
-        { "locName": "G-Perumbavoor", "locCode": "703" },
-        { "locName": "G-Thrissur", "locCode": "704" },
-        { "locName": "G-Chavakkad", "locCode": "706" },
-        { "locName": "G-Calicut", "locCode": "712" },
-        { "locName": "G-Vadakara", "locCode": "708" },
-        { "locName": "G-Edappal", "locCode": "707" },
-        { "locName": "G-Perinthalmanna", "locCode": "709" },
-        { "locName": "G-Kottakkal", "locCode": "711" },
-        { "locName": "G-Manjeri", "locCode": "710" },
-        { "locName": "G-Palakkad", "locCode": "705" },
-        { "locName": "G-Kalpetta", "locCode": "717" },
-        { "locName": "G-Kannur", "locCode": "716" },
-        { "locName": "G-Mg Road", "locCode": "718" },
-        { "locName": "Production", "locCode": "101" },
-        { "locName": "Office", "locCode": "102" }
-    ];
 
       const userLocCode = purchaseReceive.locCode || "";
 

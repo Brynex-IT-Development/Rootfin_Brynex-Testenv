@@ -22,6 +22,7 @@ import {
 import baseUrl from "../api/api";
 import useSidebar from "../hooks/useSidebar";
 import Header from "../components/Header";
+import { COMPANY_GSTIN, hidesCompanyGstin } from "../utils/companyGstin";
 import { mapLocNameToWarehouse as mapWarehouse } from "../utils/warehouseMapping";
 
 const SalesInvoiceDetail = () => {
@@ -107,35 +108,11 @@ const SalesInvoiceDetail = () => {
   };
 
   // Hide company GST number on invoice bills/prints for Chavakkad (706) and Perumbavoor (703)
-  const shouldHideGstNumber = (inv, store) => {
-    const excludedLocCodes = new Set(["703", "706"]);
-    const excludedPatterns = ["chavakkad", "perumbavoor", "perumbavur"];
-
-    const locCodes = [
-      inv?.locCode,
-      store?.locCode,
-      getLocCodeForBranch(inv?.branch),
-    ]
-      .map((v) => String(v ?? "").trim())
-      .filter(Boolean);
-
-    if (locCodes.some((code) => excludedLocCodes.has(code))) {
-      return true;
-    }
-
-    const branchNames = [
-      inv?.branch,
-      inv?.warehouse,
-      inv?.storeName,
-      store?.name,
-    ]
-      .map((v) => String(v ?? "").toLowerCase().trim())
-      .filter(Boolean);
-
-    return branchNames.some((name) =>
-      excludedPatterns.some((pattern) => name.includes(pattern))
-    );
-  };
+  const shouldHideGstNumber = (inv, store) =>
+    hidesCompanyGstin({
+      locCodes: [inv?.locCode, store?.locCode, getLocCodeForBranch(inv?.branch)],
+      names: [inv?.branch, inv?.warehouse, inv?.storeName, store?.name],
+    });
 
   const getUserInfo = () => {
     try {
@@ -710,7 +687,9 @@ const SalesInvoiceDetail = () => {
       `Invoice Date: ${formatDate(invoice.invoiceDate)}\n` +
       `Customer: ${invoice.customer}\n` +
       `Phone: ${invoice.customerPhone || 'Not provided'}\n` +
-      `Branch: ${invoice.branch}\n\n` +
+      `Branch: ${invoice.branch}\n` +
+      (shouldHideGstNumber(invoice, storeInfo) ? "" : `GSTIN: ${COMPANY_GSTIN}\n`) +
+      `\n` +
       `Sub Total: ₹${parseFloat(invoice.subTotal || 0).toLocaleString('en-IN')}\n` +
       `Total Amount: ₹${parseFloat(invoice.finalTotal || 0).toLocaleString('en-IN')}\n\n` +
       `Status: ${invoice.status?.toUpperCase() || 'SENT'}\n` +
@@ -1107,7 +1086,7 @@ const SalesInvoiceDetail = () => {
                     {!hideGstNumber && (
                       <div className="pt-1">
                         <span className="inline-flex items-center px-2 py-0.5 bg-[#F3F4F6] border border-[#E5E7EB] text-[#111827] text-[11px] font-bold tracking-wider font-mono">
-                          GSTIN: 32AANCB8936G1ZG
+                          GSTIN: {COMPANY_GSTIN}
                         </span>
                       </div>
                     )}

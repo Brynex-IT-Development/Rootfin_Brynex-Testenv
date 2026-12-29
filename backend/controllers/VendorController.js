@@ -204,6 +204,9 @@ export const updateVendor = async (req, res) => {
   try {
     const { id } = req.params;
     const vendorData = req.body;
+    // Kept by bills and vendor credits. The edit page always sends 0 for these.
+    delete vendorData.payables;
+    delete vendorData.credits;
 
     if (vendorData.contacts && !Array.isArray(vendorData.contacts)) {
       vendorData.contacts = [];

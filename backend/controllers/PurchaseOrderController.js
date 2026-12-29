@@ -1,4 +1,5 @@
 import PurchaseOrder from "../model/PurchaseOrder.js";
+import { exactWarehouseName } from "../utils/warehouseName.js";
 import { nextPurchaseOrder } from "../utils/nextPurchaseOrder.js";
 import { sendTestEmail } from "../utils/emailService.js";
 import ShoeItem from "../model/ShoeItem.js";
@@ -6,6 +7,8 @@ import ItemGroup from "../model/ItemGroup.js";
 
 const mapLocNameToWarehouse = (locName) => {
   if (!locName) return "Warehouse";
+  const exactName = exactWarehouseName(locName);
+  if (exactName) return exactName;
 
   const locNameLower = locName.toLowerCase().trim();
   if (

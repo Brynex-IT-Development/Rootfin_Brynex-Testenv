@@ -1,6 +1,7 @@
 import VendorCredit from "../model/VendorCredit.js";
 import Vendor from "../model/Vendor.js";
 import Bill from "../model/Bill.js";
+import { syncBillVendorBalance } from "../utils/billVendorBalance.js";
 import { nextCreditNote } from "../utils/nextCreditNote.js";
 import Counter from "../model/Counter.js";
 import mongoose from "mongoose";
@@ -1047,6 +1048,8 @@ export const applyCreditToBill = async (req, res) => {
     if (vendorCredit.vendorId) {
       await updateVendorBalance(vendorCredit.vendorId, amount, 'subtract');
     }
+    // The credit lowered the bill total, so less is owed for the bill
+    await syncBillVendorBalance(bill);
     
     res.status(200).json({
       message: "Credit applied to bill successfully",

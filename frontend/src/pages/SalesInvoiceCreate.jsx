@@ -8,6 +8,7 @@ import Head from "../components/Head";
 import baseUrl from "../api/api";
 import { mapLocNameToWarehouse } from "../utils/warehouseMapping";
 import useSidebar from "../hooks/useSidebar";
+import { COMPANY_GSTIN, hidesCompanyGstin } from "../utils/companyGstin";
 
 // Utility function to round to 2 decimal places without floating-point errors
 // This fixes issues like 9999.99 showing as 9999.989999 or 100.01 instead of 100.00
@@ -2147,6 +2148,12 @@ const SalesInvoiceCreate = () => {
       return `₹${parseFloat(amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     };
 
+    // Same GSTIN rule as the printed invoice
+    const showGstin = !hidesCompanyGstin({
+      locCodes: [invoiceData.locCode],
+      names: [invoiceData.branch, invoiceData.warehouse],
+    });
+
     // Create professional invoice message
     const message = 
 `╔══════════════════════════════════╗
@@ -2158,7 +2165,8 @@ INVOICE DETAILS
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 Invoice No: ${invoiceData.invoiceNumber}
 Date: ${formatDate(invoiceData.invoiceDate)}
-Branch: ${invoiceData.branch || 'Main Branch'}
+Branch: ${invoiceData.branch || 'Main Branch'}${showGstin ? `
+GSTIN: ${COMPANY_GSTIN}` : ''}
 Salesperson: ${invoiceData.salesperson || 'N/A'}
 
 CUSTOMER INFORMATION

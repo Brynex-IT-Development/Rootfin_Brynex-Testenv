@@ -73,23 +73,15 @@ export const createInvestor = async (req, res) => {
       return res.status(400).json({ success: false, message: "Capital % must be between 0 and 100." });
     }
 
-    // An existing Investor ID adds that investor's investment in another store
-    // (same ID and name); a new one starts a new investor.
+    // An existing Investor ID adds another investment for that investor (same ID
+    // and name), in any store, including one already invested in; a new one
+    // starts a new investor.
     let code = String(investorCode || "").trim().toUpperCase();
     let investorName = String(name).trim();
     let investorPhone = String(phone || "").trim();
     if (code) {
-      const existing = await Investor.find({ investorCode: code }, { name: 1, phone: 1, storeName: 1, locCode: 1 }).lean();
+      const existing = await Investor.find({ investorCode: code }, { name: 1, phone: 1 }).lean();
       if (existing.length) {
-        const sameStore = existing.find((e) =>
-          locCode ? String(e.locCode) === String(locCode) : e.storeName === storeName
-        );
-        if (sameStore) {
-          return res.status(409).json({
-            success: false,
-            message: `Investor ${code} already has an investment in ${sameStore.storeName}.`,
-          });
-        }
         if (nameKey(existing[0].name) !== nameKey(investorName)) {
           return res.status(409).json({
             success: false,
@@ -120,19 +112,16 @@ export const createInvestor = async (req, res) => {
 
     res.status(201).json({ success: true, message: "Investor added successfully", data: investor });
   } catch (error) {
-    if (error?.code === 11000) {
-      return res.status(409).json({ success: false, message: "This investor already has an investment in that store." });
-    }
     console.error("Error creating investor:", error);
     res.status(500).json({ success: false, message: "Server error creating investor", error: error.message });
   }
 };
 
-// Lightweight list (one item per investor per store) for the Investor pickers
+// Lightweight list (one item per investment) for the Investor pickers
 export const getInvestors = async (_req, res) => {
   try {
-    const investors = await Investor.find({}, { name: 1, investorCode: 1, storeName: 1, locCode: 1, capitalPercent: 1, monthlyDistributions: 1 })
-      .sort({ name: 1, storeName: 1 })
+    const investors = await Investor.find({}, { name: 1, investorCode: 1, storeName: 1, locCode: 1, investmentDate: 1, investment: 1, capitalPercent: 1, monthlyDistributions: 1 })
+      .sort({ name: 1, storeName: 1, investmentDate: 1 })
       .lean();
     res.status(200).json({ success: true, data: investors });
   } catch (error) {
@@ -184,8 +173,10 @@ const getInvestorExpenses = async (investors, category, to) => {
   const byInvestor = new Map(investors.map((inv) => [String(inv._id), []]));
   if (!investors.length) return byInvestor;
 
-  // store + name → investor (the first one, if two share both)
-  const withStore = investors.filter((inv) => inv.locCode);
+  // store + name → investor (the first one added, if several share both)
+  const withStore = investors
+    .filter((inv) => inv.locCode)
+    .sort((a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0));
   const idByStoreName = new Map();
   withStore.forEach((inv) => {
     const key = storeNameKey(inv.locCode, inv.name);
@@ -230,8 +221,7 @@ const getInvestorExpenses = async (investors, category, to) => {
 };
 
 /**
- * Investments matching the Store / Investor filters (one per investor per
- * store), each with its expenses in `category` and a running balance from
+ * Investments matching the Store / Investor filters (one row per investment), each with its expenses in `category` and a running balance from
  * `startOf(investor)`. The Investor filter is the Investor ID, so it covers
  * every store that investor has invested in.
  *  - `entries` / `total`: only the entries dated between the From and To dates.
@@ -273,7 +263,7 @@ const buildLedgerRows = async (params, category, startOf) => {
 const lastDate = (entries) => (entries.length ? entries[entries.length - 1].date : null);
 
 /**
- * Share Capital ledger: one row per investor per store that has a withdrawal
+ * Share Capital ledger: one row per investment that has a withdrawal
  * ("Investors withdrawal" expense) dated in the From/To range, or a balance
  * left (a new investor shows straight away). Withdraw Amount =
  * withdrawals in the range; Balance = Investment - all withdrawals up to To Date.
@@ -330,7 +320,7 @@ const investorProfit = (inv, to) =>
   round2(((distributionValueOf(inv, null, to) || 0) * (Number(inv.capitalPercent) || 0)) / 100);
 
 /**
- * Share Distribution ledger: one row per investor per store with a payment
+ * Share Distribution ledger: one row per investment with a payment
  * ("Investors Distribution" expense) in the From/To range, or a balance left.
  * Distribution Value = total of the monthly values (see setDistributionValue)
  * for every month up to the To date; Investor Profit = Distribution Value x

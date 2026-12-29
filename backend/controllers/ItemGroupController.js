@@ -1,4 +1,5 @@
 import ItemGroup from "../model/ItemGroup.js";
+import { exactWarehouseName } from "../utils/warehouseName.js";
 import ItemHistory from "../model/ItemHistory.js";
 import ShoeItem from "../model/ShoeItem.js";
 import { nextItemGroup } from "../utils/nextItemGroup.js";
@@ -191,6 +192,8 @@ const generateChangeDetails = (oldItem, newItem, changeType) => {
 // Helper function to map locName to warehouse name
 const mapLocNameToWarehouse = (locName) => {
   if (!locName) return "Warehouse"; // Default to Warehouse
+  const exactName = exactWarehouseName(locName);
+  if (exactName) return exactName;
   // Remove prefixes like "G.", "Z.", "SG."
   let warehouse = locName.replace(/^[A-Z]\.?\s*/i, "").trim();
   // Add "Branch" if not already present and not "Warehouse"

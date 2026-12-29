@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowLeft, Plus, ChevronDown, ChevronRight } from "lucide-react";
 import baseUrl from "../api/api.js";
+import { investmentText, repeatInvestmentIds } from "../utils/investments.js";
 import { useSidebar } from "../hooks/useSidebar.js";
 import useLedgerLocations from "../hooks/useLedgerLocations.js";
 import DownloadCsvButton from "../components/DownloadCsvButton.jsx";
@@ -50,10 +51,12 @@ const ExpandButton = ({ open, onClick, label }) => (
   </button>
 );
 
-const InvestorCell = ({ row }) => (
+// `showInvestment`: also show which investment this is (date and amount)
+const InvestorCell = ({ row, showInvestment = false }) => (
   <>
     <div className="font-medium text-gray-900">{row.name}</div>
     <div className="text-xs text-[#9B48D7]">ID:{row.investorCode}</div>
+    {showInvestment && <div className="text-xs text-gray-500">{investmentText(row)}</div>}
   </>
 );
 
@@ -99,7 +102,7 @@ const entryInput =
   "w-full h-11 px-4 rounded-xl border border-gray-200 bg-white text-sm text-gray-900 focus:outline-none focus:border-[#9B48D7] focus:ring-4 focus:ring-purple-500/10 shadow-xs";
 
 // Share Distribution Value tab: entry form only (the values are shown on the
-// Share Distribution tab). One value per investor per store per month; saving
+// Share Distribution tab). One value per investment per month; saving
 // a month that already has a value replaces it, and an empty amount clears it.
 const DistributionValueEntry = ({ investors, investorsLoaded, onSaved }) => {
   const [month, setMonth] = useState(() => formatMonthStr(new Date()));
@@ -114,6 +117,7 @@ const DistributionValueEntry = ({ investors, investorsLoaded, onSaved }) => {
     investors.forEach((i) => count.set(i.investorCode, (count.get(i.investorCode) || 0) + 1));
     return new Set([...count].filter(([, n]) => n > 1).map(([code]) => code));
   }, [investors]);
+  const repeatInvestments = useMemo(() => repeatInvestmentIds(investors), [investors]);
 
   const selected = investors.find((i) => i._id === investorId);
   const alreadySaved = selected && isValueSet(monthValueOf(selected, month));
@@ -179,7 +183,7 @@ const DistributionValueEntry = ({ investors, investorsLoaded, onSaved }) => {
             <option value="">{investorsLoaded ? "Select investor" : "Loading investors..."}</option>
             {investors.map((i) => (
               <option key={i._id} value={i._id}>
-                {i.name} ({i.investorCode}){multiStore.has(i.investorCode) ? ` · ${i.storeName}` : ""}
+                {i.name} ({i.investorCode}){multiStore.has(i.investorCode) ? ` · ${i.storeName}` : ""}{repeatInvestments.has(i._id) ? ` · ${investmentText(i)}` : ""}
               </option>
             ))}
           </select>
@@ -249,7 +253,7 @@ const InvestorLedgers = () => {
   const [locCode, setLocCode] = useState("all");
   const [investorCode, setInvestorCode] = useState("all"); // Investor ID: all their stores
 
-  const [investors, setInvestors] = useState([]); // one item per investor per store
+  const [investors, setInvestors] = useState([]); // one item per investment
   const [investorsLoaded, setInvestorsLoaded] = useState(false);
   const [rows, setRows] = useState([]);
   const [totals, setTotals] = useState({});
@@ -287,11 +291,12 @@ const InvestorLedgers = () => {
     const map = new Map();
     investors.forEach((i) => {
       const entry = map.get(i.investorCode) || { code: i.investorCode, name: i.name, stores: [] };
-      entry.stores.push(i.storeName);
+      if (!entry.stores.includes(i.storeName)) entry.stores.push(i.storeName);
       map.set(i.investorCode, entry);
     });
     return [...map.values()];
   }, [investors]);
+  const repeatInvestments = useMemo(() => repeatInvestmentIds(investors), [investors]);
 
   const fetchLedger = async (which = tab) => {
     const fetchId = ++latestFetch.current;
@@ -346,7 +351,7 @@ const InvestorLedgers = () => {
       return next;
     });
 
-  // CSV of the open tab: one "Investor" row per investor per store (as in the
+  // CSV of the open tab: one "Investor" row per investment (as in the
   // table), each followed by its withdrawals / payments, then the totals row.
   // The Type column tells them apart, so filter on it before summing in a sheet.
   const handleDownloadCsv = () => {
@@ -379,16 +384,16 @@ const InvestorLedgers = () => {
           { label: "Payment (₹)", value: (r) => r.payment },
           { label: "Balance (₹)", value: (r) => r.balance },
           { label: "Remarks", value: (r) => r.remarks || "" },
+          { label: "Investment Date", value: (r) => csvDate(r.investmentDate) },
         ];
 
     const csvRows = rows.flatMap((row) => {
-      const base = { investorCode: row.investorCode, name: row.name, storeName: row.storeName };
+      const base = { investorCode: row.investorCode, name: row.name, storeName: row.storeName, investmentDate: row.investmentDate };
       return isCapital
         ? [
             {
               ...base,
               type: "Investor",
-              investmentDate: row.investmentDate,
               investment: csvAmount(row.investment),
               capitalPercent: Number(row.capitalPercent) || 0,
               withdrawDate: row.lastWithdrawDate,
@@ -428,7 +433,7 @@ const InvestorLedgers = () => {
 
     const totalsRow = isCapital
       ? ["TOTAL", "", "", "", "", csvAmount(totals.totalInvestment), "", "", csvAmount(totals.totalWithdrawn), csvAmount(totals.totalBalance), ""]
-      : ["TOTAL", "", "", "", "", csvAmount(totals.totalDistribution), "", csvAmount(totals.totalProfit), csvAmount(totals.totalPaid), csvAmount(totals.totalBalance), ""];
+      : ["TOTAL", "", "", "", "", csvAmount(totals.totalDistribution), "", csvAmount(totals.totalProfit), csvAmount(totals.totalPaid), csvAmount(totals.totalBalance), "", ""];
 
     const f = fetchedWith || { dateFrom, dateTo, locCode, investorCode };
     const locName = locations.find((l) => String(l.locCode) === String(f.locCode))?.locName || f.locCode;
@@ -667,7 +672,7 @@ const InvestorLedgers = () => {
                                 <ExpandButton open={isOpen} onClick={() => toggleRow(row._id)} label="payments" />
                               </td>
                               <td className={`${td} whitespace-nowrap text-gray-800`}>{formatDateDisplay(row.lastPaymentDate)}</td>
-                              <td className={`${td} text-left!`}><InvestorCell row={row} /></td>
+                              <td className={`${td} text-left!`}><InvestorCell row={row} showInvestment={repeatInvestments.has(row._id)} /></td>
                               <td className={`${td} font-medium text-gray-900`}>{row.storeName}</td>
                               <td className={`${td} whitespace-nowrap`}>
                                 <DistributionValueText value={row.distributionValue} />

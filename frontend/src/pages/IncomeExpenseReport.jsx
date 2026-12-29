@@ -29,6 +29,43 @@ const splitAmountByModes = (amount, paid) => {
   return split;
 };
 
+// Edits made in Day Book are saved in our database; TWS keeps the original amounts.
+// Puts the edited amounts on the TWS rows (matched on store + invoice + type), as Day Book does.
+// `prefix` is the start of the TWS amount fields, e.g. "booking" -> bookingCashAmount.
+const editKey = (locCode, invoiceNo, type) =>
+  `${locCode}-${String(invoiceNo || "").trim()}-${String(type || "").toLowerCase()}`;
+const applyDayBookEdits = (items, type, prefix, edits) =>
+  items.map((item) => {
+    const edit = edits.get(editKey(item.queriedLocCode, item.invoiceNo, type));
+    if (!edit) return item;
+    const cash = Number(edit.cash || 0);
+    const rbl = Number(edit.rbl || 0);
+    const bank = Number(edit.bank || 0);
+    const upi = Number(edit.upi || 0);
+    const row = {
+      ...item,
+      isEdited: true,
+      rblRazorPay: rbl,
+      [`${prefix}CashAmount`]: cash,
+      [`${prefix}BankAmount`]: bank,
+      [`${prefix}UPIAmount`]: upi,
+    };
+    if (type === "rentout") {
+      const security = Number(edit.securityAmount || 0);
+      const balance = Number(edit.Balance || 0);
+      const paid = cash + rbl + bank + upi;
+      const twsTotal = Number(item.securityAmount || 0) + Number(item.invoiceAmount || 0) - Number(item.advanceAmount || 0);
+      // Some edits were saved without the security amount. When the edited parts do not
+      // add up to what was paid but the TWS parts do, keep the TWS parts.
+      const useTwsParts = Math.abs(security + balance - paid) > 0.01 && Math.abs(twsTotal - paid) <= 0.01;
+      if (!useTwsParts) {
+        row.securityAmount = security;
+        row.editedBalance = balance;
+      }
+    }
+    return row;
+  });
+
 const today = () => new Date().toISOString().slice(0, 10);
 const firstOfMonth = () => {
   const d = new Date();
@@ -97,6 +134,8 @@ const CATEGORY_LABEL_MAP = {
   "cluster travelling expense":         "Travel Expense",
   "fuel exp":                           "Travel Expense",
   "fuel expenses":                      "Travel Expense",
+  "generator expense":                  "Generator Expenses",
+  "generator expenses":                 "Generator Expenses",
   "petty expenses":                     "Office Expenses",
   "office expense":                     "Office Expenses",
   "office expenses":                    "Office Expenses",
@@ -521,14 +560,22 @@ export default function IncomeExpenseReport() {
             safeFetch(`${TWS_BASE}/GetRentoutList?LocCode=${lc}&DateFrom=${from}&DateTo=${to}`),
             safeFetch(`${TWS_BASE}/GetReturnList?LocCode=${lc}&DateFrom=${from}&DateTo=${to}`),
             safeFetch(`${TWS_BASE}/GetDeleteList?LocCode=${lc}&DateFrom=${from}&DateTo=${to}`),
+            safeFetch(`${API}/api/tws/getEditedTransactions?fromDate=${from}&toDate=${to}&locCode=${lc}`),
           ]))
         );
 
-        const withLoc = (rows, lc) => (rows || []).map((item) => ({ ...item, locCode: item.locCode || lc }));
-        const bookingData = { dataSet: { data: twsResults.flatMap((r, i) => withLoc(r[0]?.dataSet?.data, twsLocCodes[i])) } };
-        const rentoutData = { dataSet: { data: twsResults.flatMap((r, i) => withLoc(r[1]?.dataSet?.data, twsLocCodes[i])) } };
-        const returnData = { dataSet: { data: twsResults.flatMap((r, i) => withLoc(r[2]?.dataSet?.data, twsLocCodes[i])) } };
-        const cancelData = { dataSet: { data: twsResults.flatMap((r, i) => withLoc(r[3]?.dataSet?.data, twsLocCodes[i])) } };
+        const edits = new Map();
+        twsResults.forEach((r, i) => (r[4]?.data || []).forEach((row) => {
+          edits.set(editKey(twsLocCodes[i], row.invoiceNo, row.type), row);
+        }));
+
+        const withLoc = (rows, lc) => (rows || []).map((item) => ({ ...item, locCode: item.locCode || lc, queriedLocCode: lc }));
+        const twsRows = (index, type, prefix) => twsResults.flatMap((r, i) =>
+          applyDayBookEdits(withLoc(r[index]?.dataSet?.data, twsLocCodes[i]), type, prefix, edits));
+        const bookingData = { dataSet: { data: twsRows(0, "booking", "booking") } };
+        const rentoutData = { dataSet: { data: twsRows(1, "rentout", "rentout") } };
+        const returnData = { dataSet: { data: twsRows(2, "return", "return") } };
+        const cancelData = { dataSet: { data: twsRows(3, "cancel", "delete") } };
 
         let mongoJson = { data: [] };
         if (queryAllMongo) {
@@ -572,7 +619,7 @@ export default function IncomeExpenseReport() {
         (rentoutData?.dataSet?.data || []).forEach(item => {
           const security = Number(item.securityAmount || 0);
           const advance = Number(item.advanceAmount || 0);
-          const balancePayable = Number(item.invoiceAmount || 0) - advance;
+          const balancePayable = item.editedBalance ?? (Number(item.invoiceAmount || 0) - advance);
           const paid = {
             cash: Number(item.rentoutCashAmount || 0),
             rbl: Number(item.rblRazorPay || 0),
@@ -618,8 +665,8 @@ export default function IncomeExpenseReport() {
             subCategory: "Security Refund",
             cash: -Math.abs(Number(item.returnCashAmount || 0)),
             rbl,
-            bank: rbl !== 0 ? 0 : -Math.abs(Number(item.returnBankAmount || 0)),
-            upi: rbl !== 0 ? 0 : -Math.abs(Number(item.returnUPIAmount || 0)),
+            bank: rbl !== 0 && !item.isEdited ? 0 : -Math.abs(Number(item.returnBankAmount || 0)),
+            upi: rbl !== 0 && !item.isEdited ? 0 : -Math.abs(Number(item.returnUPIAmount || 0)),
             locCode: item.locCode || locCode,
           };
         });
@@ -635,8 +682,8 @@ export default function IncomeExpenseReport() {
             subCategory: "Cancellation Refund",
             cash: -Math.abs(Number(item.deleteCashAmount || 0)),
             rbl,
-            bank: rbl !== 0 ? 0 : -Math.abs(Number(item.deleteBankAmount || 0)),
-            upi: rbl !== 0 ? 0 : -Math.abs(Number(item.deleteUPIAmount || 0)),
+            bank: rbl !== 0 && !item.isEdited ? 0 : -Math.abs(Number(item.deleteBankAmount || 0)),
+            upi: rbl !== 0 && !item.isEdited ? 0 : -Math.abs(Number(item.deleteUPIAmount || 0)),
             locCode: item.locCode || locCode,
           };
         });
@@ -663,6 +710,10 @@ export default function IncomeExpenseReport() {
           const isBankToCash = cat === "bank to cash" || sub === "bank to cash" || cat.includes("bank to cash") || sub.includes("bank to cash") || cat.includes("cash to branch") || sub.includes("cash to branch");
           const isCashToBank = !isBankToCash && (cat === "bulk amount transfer" || cat === "cash to bank" || sub === "bulk amount transfer" || sub === "cash to bank" || tp === "money transfer");
 
+          // Stores record generator costs as Fuel Exp > Generator Expense: show them on
+          // their own line instead of inside Travel Expense
+          const isGeneratorExpense = cat === "fuel exp" && sub.startsWith("generator expense");
+
           const isExpenseCategory = isExpenseCategoryTransaction(t);
           const isActualExpense = isExpenseCategory || isReturnInvoice;
 
@@ -685,7 +736,9 @@ export default function IncomeExpenseReport() {
                     ? "Bank to Cash"
                     : isCashToBank
                       ? "Cash to Bank"
-                      : (t.category || "Uncategorized");
+                      : isGeneratorExpense
+                        ? "Generator Expenses"
+                        : (t.category || "Uncategorized");
 
           let normalizedSubCategory = (isShoeOrShirtSale && isActualExpense)
             ? ((sub === "shoe sales" || cat === "shoe sales") ? "Shoe Sales Return"
@@ -830,11 +883,16 @@ export default function IncomeExpenseReport() {
   );
   const openingTotal = openingTotals.cash + openingTotals.rbl + openingTotals.bank + openingTotals.upi;
 
+  // The opening balance counts in Cash, Razorpay, Bank + UPI and Total, not in the
+  // separate Card / UPI figures, so each Bank + UPI total has its own bankUpi value.
+  const openingBankUpi = openingTotals.bank + openingTotals.upi;
+
   const totalIncomeCardTotals = {
     cash: incTotals.cash + openingTotals.cash,
     rbl: incTotals.rbl + openingTotals.rbl,
-    bank: incTotals.bank + openingTotals.bank,
-    upi: incTotals.upi + openingTotals.upi
+    bank: incTotals.bank,
+    upi: incTotals.upi,
+    bankUpi: incTotals.bank + incTotals.upi + openingBankUpi
   };
   const totalIncomeCardTotal = incTotal + openingTotal;
 
@@ -849,9 +907,10 @@ export default function IncomeExpenseReport() {
   const grandTotalIncomeTotals = {
     cash: incTotals.cash + openingTotals.cash + retTotals.cash + bankToCashTotals.cash,
     rbl: incTotals.rbl + openingTotals.rbl + retTotals.rbl + bankToCashTotals.rbl,
-    bank: incTotals.bank + openingTotals.bank + retTotals.bank + bankToCashTotals.bank,
-    upi: incTotals.upi + openingTotals.upi + retTotals.upi + bankToCashTotals.upi
+    bank: incTotals.bank + retTotals.bank + bankToCashTotals.bank,
+    upi: incTotals.upi + retTotals.upi + bankToCashTotals.upi
   };
+  grandTotalIncomeTotals.bankUpi = grandTotalIncomeTotals.bank + grandTotalIncomeTotals.upi + openingBankUpi;
   const grandTotalIncome = incTotal + openingTotal + retTotal + bankToCashTotal;
 
   const holdedAndCashBankTotals = {
@@ -875,6 +934,7 @@ export default function IncomeExpenseReport() {
   const topNetRbl = totalIncomeCardTotals.rbl + expTotals.rbl;
   const topNetBank = totalIncomeCardTotals.bank + expTotals.bank;
   const topNetUpi = totalIncomeCardTotals.upi + expTotals.upi;
+  const topNetBankUpi = topNetBank + topNetUpi + openingBankUpi;
   const topNetTotal = totalIncomeCardTotal + expTotal;
 
   // 2. Table Footer: Net Difference Total between TOTAL INCOME (grandTotalIncome) and TOTAL EXPENSES (grandTotalExpense)
@@ -882,6 +942,7 @@ export default function IncomeExpenseReport() {
   const tableNetRbl = grandTotalIncomeTotals.rbl + grandTotalExpenseTotals.rbl;
   const tableNetBank = grandTotalIncomeTotals.bank + grandTotalExpenseTotals.bank;
   const tableNetUpi = grandTotalIncomeTotals.upi + grandTotalExpenseTotals.upi;
+  const tableNetBankUpi = tableNetBank + tableNetUpi + openingBankUpi;
   const tableNetTotal = grandTotalIncome + grandTotalExpense;
 
   const allCategories = useMemo(() => {
@@ -1123,7 +1184,7 @@ export default function IncomeExpenseReport() {
             <div>Razorpay: <strong>${fmt(totalIncomeCardTotals.rbl)}</strong></div>
             <div>Card: <strong>${fmt(totalIncomeCardTotals.bank)}</strong></div>
             <div>UPI: <strong>${fmt(totalIncomeCardTotals.upi)}</strong></div>
-            <div>Bank + UPI: <strong>${fmt(bankUpi(totalIncomeCardTotals))}</strong></div>
+            <div>Bank + UPI: <strong>${fmt(totalIncomeCardTotals.bankUpi)}</strong></div>
           </div>
         </div>
 
@@ -1161,7 +1222,7 @@ export default function IncomeExpenseReport() {
             <div>Razorpay: <strong>${fmt(topNetRbl)}</strong></div>
             <div>Card: <strong>${fmt(topNetBank)}</strong></div>
             <div>UPI: <strong>${fmt(topNetUpi)}</strong></div>
-            <div>Bank + UPI: <strong>${fmt(topNetBank + topNetUpi)}</strong></div>
+            <div>Bank + UPI: <strong>${fmt(topNetBankUpi)}</strong></div>
           </div>
         </div>
       </div>
@@ -1835,7 +1896,7 @@ export default function IncomeExpenseReport() {
                   </div>
                   <div className="flex justify-between text-[13px] text-gray-500">
                     <span>Bank + UPI :</span>
-                    <strong className="text-gray-800">{fmt(bankUpi(totalIncomeCardTotals))}</strong>
+                    <strong className="text-gray-800">{fmt(totalIncomeCardTotals.bankUpi)}</strong>
                   </div>
                 </div>
               </div>
@@ -1948,7 +2009,7 @@ export default function IncomeExpenseReport() {
                   </div>
                   <div className="flex justify-between text-[13px] text-gray-500">
                     <span>Bank + UPI :</span>
-                    <strong className="text-gray-800">{fmt(topNetBank + topNetUpi)}</strong>
+                    <strong className="text-gray-800">{fmt(topNetBankUpi)}</strong>
                   </div>
                 </div>
               </div>
@@ -2039,7 +2100,7 @@ export default function IncomeExpenseReport() {
                     </tr>
                   </tbody>
 
-                  {/* Opening Balance for the day before From Date (shown, not added to the totals below):
+                  {/* Opening Balance for the day before From Date (included in the TOTAL and TOTAL INCOME rows below):
                       Cash / Razorpay = that day's saved closing (as Day Book / Financial Summary);
                       Bank + UPI = the bank and UPI that came in that day added together (Day Book's Bank + UPI totals);
                       the separate Card / UPI columns are left blank here: only the combined Bank + UPI is shown.
@@ -2191,12 +2252,12 @@ export default function IncomeExpenseReport() {
                       <td colSpan={showBranch ? 5 : 4} className="px-4 py-3 text-right text-sm font-bold text-white">
                         TOTAL
                       </td>
-                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{incTotals.rbl !== 0 ? fmt(Math.abs(incTotals.rbl)) : "-"}</td>
-                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{incTotals.cash !== 0 ? fmt(Math.abs(incTotals.cash)) : "-"}</td>
-                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{incTotals.bank !== 0 ? fmt(Math.abs(incTotals.bank)) : "-"}</td>
-                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{incTotals.upi !== 0 ? fmt(Math.abs(incTotals.upi)) : "-"}</td>
-                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{bankUpi(incTotals) !== 0 ? fmt(Math.abs(bankUpi(incTotals))) : "-"}</td>
-                      <td className="px-4 py-3 text-right text-sm font-bold text-white font-mono">{fmt(Math.abs(incTotal))}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{totalIncomeCardTotals.rbl !== 0 ? fmt(Math.abs(totalIncomeCardTotals.rbl)) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{totalIncomeCardTotals.cash !== 0 ? fmt(Math.abs(totalIncomeCardTotals.cash)) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{totalIncomeCardTotals.bank !== 0 ? fmt(Math.abs(totalIncomeCardTotals.bank)) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{totalIncomeCardTotals.upi !== 0 ? fmt(Math.abs(totalIncomeCardTotals.upi)) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{totalIncomeCardTotals.bankUpi !== 0 ? fmt(Math.abs(totalIncomeCardTotals.bankUpi)) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-sm font-bold text-white font-mono">{fmt(Math.abs(totalIncomeCardTotal))}</td>
                       <td className="px-4 py-3"></td>
                     </tr>
                   </tbody>
@@ -2228,7 +2289,7 @@ export default function IncomeExpenseReport() {
                       <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{grandTotalIncomeTotals.cash !== 0 ? fmt(Math.abs(grandTotalIncomeTotals.cash)) : "-"}</td>
                       <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{grandTotalIncomeTotals.bank !== 0 ? fmt(Math.abs(grandTotalIncomeTotals.bank)) : "-"}</td>
                       <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{grandTotalIncomeTotals.upi !== 0 ? fmt(Math.abs(grandTotalIncomeTotals.upi)) : "-"}</td>
-                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{bankUpi(grandTotalIncomeTotals) !== 0 ? fmt(Math.abs(bankUpi(grandTotalIncomeTotals))) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{grandTotalIncomeTotals.bankUpi !== 0 ? fmt(Math.abs(grandTotalIncomeTotals.bankUpi)) : "-"}</td>
                       <td className="px-4 py-3 text-right text-sm font-bold text-white font-mono">{fmt(Math.abs(grandTotalIncome))}</td>
                       <td className="px-4 py-3"></td>
                     </tr>
@@ -2312,7 +2373,7 @@ export default function IncomeExpenseReport() {
                       <td className="px-4 py-3.5 text-right text-xs font-bold text-gray-900 font-mono">{tableNetCash !== 0 ? fmt(tableNetCash) : "-"}</td>
                       <td className="px-4 py-3.5 text-right text-xs font-bold text-gray-900 font-mono">{tableNetBank !== 0 ? fmt(tableNetBank) : "-"}</td>
                       <td className="px-4 py-3.5 text-right text-xs font-bold text-gray-900 font-mono">{tableNetUpi !== 0 ? fmt(tableNetUpi) : "-"}</td>
-                      <td className="px-4 py-3.5 text-right text-xs font-bold text-gray-900 font-mono">{tableNetBank + tableNetUpi !== 0 ? fmt(tableNetBank + tableNetUpi) : "-"}</td>
+                      <td className="px-4 py-3.5 text-right text-xs font-bold text-gray-900 font-mono">{tableNetBankUpi !== 0 ? fmt(tableNetBankUpi) : "-"}</td>
                       <td className={`px-4 py-3.5 text-right text-base font-black font-mono ${tableNetTotal >= 0 ? "text-emerald-700" : "text-rose-700"}`}>
                         {tableNetTotal >= 0 ? fmt(tableNetTotal) : `-${fmt(Math.abs(tableNetTotal))}`}
                       </td>

@@ -27,8 +27,8 @@ const AddInvestor = () => {
   const [investment, setInvestment] = useState("");
   const [capitalPercent, setCapitalPercent] = useState("");
 
-  // Existing investors (one item per store), so an existing Investor ID adds
-  // that person's investment in another store under the same ID and name.
+  // Existing investments, so an existing Investor ID adds another investment for
+  // that person (same or another store) under the same ID and name.
   const [investors, setInvestors] = useState([]);
 
   const [generating, setGenerating] = useState(false);
@@ -55,7 +55,9 @@ const AddInvestor = () => {
     const map = new Map();
     investors.forEach((i) => {
       const entry = map.get(i.investorCode) || { code: i.investorCode, name: i.name, stores: [] };
-      entry.stores.push({ storeName: i.storeName, locCode: String(i.locCode || "") });
+      if (!entry.stores.some((st) => st.storeName === i.storeName)) {
+        entry.stores.push({ storeName: i.storeName, locCode: String(i.locCode || "") });
+      }
       map.set(i.investorCode, entry);
     });
     return map;
@@ -97,11 +99,9 @@ const AddInvestor = () => {
     }
 
     const loc = locations.find((l) => l.locName === storeName);
-    if (existing && loc && investedLocCodes.has(String(loc.locCode))) {
-      return fail(`${existing.name} already has an investment in ${storeName}.`);
-    }
 
     setIsSubmitting(true);
+    let saved = false;
     try {
       const res = await fetch(`${baseUrl.baseUrl}api/investors`, {
         method: "POST",
@@ -121,6 +121,7 @@ const AddInvestor = () => {
         fail(json?.message || "Failed to save investor.");
         return;
       }
+      saved = true;
       setStatusMessage({
         type: "success",
         text: existing
@@ -132,7 +133,8 @@ const AddInvestor = () => {
       console.error(err);
       fail("Network error: Failed to save investor.");
     } finally {
-      setIsSubmitting(false);
+      // Stay disabled after saving, so a second click cannot add the investment twice
+      if (!saved) setIsSubmitting(false);
     }
   };
 
@@ -218,11 +220,11 @@ const AddInvestor = () => {
                 {existing ? (
                   <p className="mt-1.5 text-xs text-[#9B48D7]">
                     Existing investor: <span className="font-semibold">{existing.name}</span> · Invested in{" "}
-                    {existing.stores.map((st) => st.storeName).join(", ")}. Pick another store to add an investment.
+                    {existing.stores.map((st) => st.storeName).join(", ")}. Pick a store to add another investment.
                   </p>
                 ) : (
                   <p className="mt-1.5 text-xs text-gray-400">
-                    Same investor in another store? Use their existing Investor ID.
+                    Same investor investing again? Use their existing Investor ID.
                   </p>
                 )}
               </div>
@@ -252,7 +254,7 @@ const AddInvestor = () => {
                     {locations.map((loc) => {
                       const invested = investedLocCodes.has(String(loc.locCode));
                       return (
-                        <option key={loc.locCode} value={loc.locName} disabled={invested}>
+                        <option key={loc.locCode} value={loc.locName}>
                           {loc.locName}{invested ? " (already invested)" : ""}
                         </option>
                       );

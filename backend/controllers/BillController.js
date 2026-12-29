@@ -1,13 +1,18 @@
 import Bill from "../model/Bill.js";
+import { exactWarehouseName } from "../utils/warehouseName.js";
 import ShoeItem from "../model/ShoeItem.js";
 import ItemGroup from "../model/ItemGroup.js";
 import mongoose from "mongoose";
 import { logVendorActivity, getOriginatorName } from "../utils/vendorHistoryLogger.js";
 import { updateMonthlyStockForPurchase } from "../utils/monthlyStockTracking.js";
+import { syncBillVendorBalance } from "../utils/billVendorBalance.js";
+import { priceOrderBill } from "../utils/orderBillAmounts.js";
 
 // Helper function to map locName to warehouse name (same as other controllers)
 const mapLocNameToWarehouse = (locName) => {
   if (!locName) return "Warehouse";
+  const exactName = exactWarehouseName(locName);
+  if (exactName) return exactName;
   // Remove prefixes like "G.", "Z.", "SG."
   let warehouse = locName.replace(/^[A-Z]\.?\s*/i, "").trim();
   // Add "Branch" if not already present and not "Warehouse"
@@ -734,54 +739,11 @@ const reduceItemStockByName = async (itemGroupId, itemName, quantity, warehouseN
   return { success: true, type: 'group', stock: groupItem.warehouseStocks, groupName: group.name, itemName: groupItem.name, warehouse: targetWarehouse };
 };
 
-// Helper function to update vendor balance (increase payables)
-const updateVendorBalance = async (vendorId, billAmount, operation = 'add') => {
-  try {
-    if (!vendorId) return { success: false, message: "Vendor ID is required" };
-    
-    // Find vendor in PostgreSQL
-    const vendor = await Vendor.findByPk(vendorId);
-    if (!vendor) {
-      // Try MongoDB as fallback
-      const VendorMongo = mongoose.model("Vendor", new mongoose.Schema({}, { strict: false }));
-      const vendorMongo = await VendorMongo.findById(vendorId);
-      if (!vendorMongo) {
-        return { success: false, message: "Vendor not found" };
-      }
-      
-      const currentPayables = parseFloat(vendorMongo.payables) || 0;
-      
-      if (operation === 'add') {
-        vendorMongo.payables = currentPayables + billAmount;
-      } else if (operation === 'subtract') {
-        vendorMongo.payables = Math.max(0, currentPayables - billAmount);
-      }
-      
-      await vendorMongo.save();
-      return { success: true, type: 'mongodb' };
-    }
-    
-    // Update PostgreSQL vendor
-    const currentPayables = parseFloat(vendor.payables) || 0;
-    
-    if (operation === 'add') {
-      vendor.payables = currentPayables + billAmount;
-    } else if (operation === 'subtract') {
-      vendor.payables = Math.max(0, currentPayables - billAmount);
-    }
-    
-    await vendor.save();
-    return { success: true, type: 'postgresql' };
-  } catch (error) {
-    console.error("Error updating vendor balance:", error);
-    return { success: false, message: error.message };
-  }
-};
-
 // Create a new bill
 export const createBill = async (req, res) => {
   try {
     const billData = req.body;
+    delete billData.countedInPayables; // kept by syncBillVendorBalance only
     
     // Validate required fields
     if (!billData.billNumber || !billData.vendorName || !billData.userId) {
@@ -990,13 +952,10 @@ export const createBill = async (req, res) => {
       } else if (sourceType === "from_receive") {
         console.log(`📦 Processing bill from Purchase Receive - skipping stock addition (already added at Receive stage)`);
       }
-      
-      // Update vendor balance (increase payables) - always do this for "open" or "completed" bills
-      if (billData.vendorId) {
-        await updateVendorBalance(billData.vendorId, billData.finalTotal, 'add');
-        console.log(`✅ Updated vendor balance - increased payables by ${billData.finalTotal}`);
-      }
     }
+    
+    // Open / completed bills count in the vendor's payables
+    await syncBillVendorBalance(bill);
     
     res.status(201).json(bill);
   } catch (error) {
@@ -1092,6 +1051,7 @@ export const updateBill = async (req, res) => {
   try {
     const { id } = req.params;
     const billData = req.body;
+    delete billData.countedInPayables; // kept by syncBillVendorBalance only
     
     // Get existing bill to check status changes
     const existingBill = await Bill.findById(id);
@@ -1240,11 +1200,6 @@ export const updateBill = async (req, res) => {
       } else {
         console.log(`📦 Skipping stock reversal (bill is from ${sourceType}, stock not managed here)`);
       }
-      
-      // Reverse vendor balance (reduce payables) - always do this
-      if (existingBill.vendorId) {
-        await updateVendorBalance(existingBill.vendorId, oldFinalTotal, 'subtract');
-      }
     }
     
     // If changing from "draft" to "open" or "completed", process the bill (add stock and update vendor balance)
@@ -1325,37 +1280,11 @@ export const updateBill = async (req, res) => {
         console.log(`📦 Skipping stock addition (bill is from ${sourceType}, stock not managed here)`);
       }
       
-      // Update vendor balance - only if finalTotal > 0
-      const vendorId = billData.vendorId || existingBill.vendorId;
-      if (vendorId && newFinalTotal > 0) {
-        console.log(`💰 Updating vendor balance: adding ${newFinalTotal}`);
-        await updateVendorBalance(vendorId, newFinalTotal, 'add');
-        console.log(`✅ Vendor balance updated`);
-      } else if (vendorId && newFinalTotal === 0) {
-        console.log(`💰 Skipping vendor balance update (finalTotal is 0)`);
-      } else {
-        console.log(`💰 Skipping vendor balance update (no vendorId)`);
-      }
       console.log(`=== END BILL STATUS CHANGE ===\n`);
     }
     
     // If status remains "open" or "completed" (or changes between them), handle item quantity changes
     if ((oldStatus === "open" || oldStatus === "completed") && (newStatus === "open" || newStatus === "completed")) {
-      // Adjust vendor balance if total changed
-      if (oldFinalTotal !== newFinalTotal) {
-      const difference = newFinalTotal - oldFinalTotal;
-      const vendorId = billData.vendorId || existingBill.vendorId;
-      if (vendorId) {
-        if (difference > 0) {
-          // Bill increased
-          await updateVendorBalance(vendorId, difference, 'add');
-        } else {
-          // Bill decreased
-          await updateVendorBalance(vendorId, Math.abs(difference), 'subtract');
-        }
-        }
-      }
-      
       // Handle stock changes if items changed (only for Direct Bills)
       if (sourceType === "direct") {
         const oldItems = existingBill.items || [];
@@ -1468,6 +1397,9 @@ export const updateBill = async (req, res) => {
       return res.status(404).json({ message: "Bill not found" });
     }
     
+    // Status, total or vendor may have changed
+    await syncBillVendorBalance(bill);
+    
     // Log vendor activity for bill updates
     const vendorId = billData.vendorId || existingBill.vendorId;
     if (vendorId) {
@@ -1537,7 +1469,6 @@ export const deleteBill = async (req, res) => {
     
     // If bill was "open" or "completed", reverse stock and vendor balance
     if (bill.status === "open" || bill.status === "completed") {
-      const finalTotal = parseFloat(bill.finalTotal) || 0;
       const warehouseName = bill.warehouse?.trim() || "Warehouse";
       const sourceType = bill.sourceType || "direct";
       
@@ -1564,11 +1495,6 @@ export const deleteBill = async (req, res) => {
       } else {
         console.log(`📦 Skipping stock reversal (bill is from ${sourceType}, stock not managed here)`);
       }
-      
-      // Reverse vendor balance (reduce payables) - always do this
-      if (bill.vendorId) {
-        await updateVendorBalance(bill.vendorId, finalTotal, 'subtract');
-      }
     }
     
     const deletedBill = await Bill.findByIdAndDelete(id);
@@ -1576,6 +1502,9 @@ export const deleteBill = async (req, res) => {
     if (!deletedBill) {
       return res.status(404).json({ message: "Bill not found" });
     }
+    
+    // Take off whatever was counted for this bill
+    await syncBillVendorBalance(deletedBill, { deleted: true });
     
     res.status(200).json({ message: "Bill deleted successfully" });
   } catch (error) {
@@ -1614,56 +1543,12 @@ export const convertPurchaseOrderToBill = async (req, res) => {
         const quantity = parseFloat(item.quantity) || 0;
         const rate = parseFloat(item.rate) || 0;
         
-        // ALWAYS calculate baseAmount from quantity and rate (don't trust stored value if it's 0)
-        // This ensures amounts are correct even if PO wasn't saved properly
-        const baseAmount = quantity * rate;
-        
         // Get tax percentages
         const cgstPercent = parseFloat(item.cgstPercent) || 0;
         const sgstPercent = parseFloat(item.sgstPercent) || 0;
         const igstPercent = parseFloat(item.igstPercent) || 0;
         const isInterState = item.isInterState || false;
-        
-        // ALWAYS recalculate tax amounts from baseAmount and percentages
-        // This ensures taxes are correct
-        let cgstAmount = 0;
-        let sgstAmount = 0;
-        let igstAmount = 0;
-        
-        if (isInterState && igstPercent > 0) {
-          igstAmount = (baseAmount * igstPercent) / 100;
-        } else {
-          if (cgstPercent > 0) {
-            cgstAmount = (baseAmount * cgstPercent) / 100;
-          }
-          if (sgstPercent > 0) {
-            sgstAmount = (baseAmount * sgstPercent) / 100;
-          }
-        }
-        
-        // Round tax amounts to 2 decimal places
-        cgstAmount = Math.round(cgstAmount * 100) / 100;
-        sgstAmount = Math.round(sgstAmount * 100) / 100;
-        igstAmount = Math.round(igstAmount * 100) / 100;
-        
-        // Calculate line tax total
-        const lineTaxTotal = cgstAmount + sgstAmount + igstAmount;
-        
-        // Get discounted amount (if any discount was applied at item level)
-        const discountedAmount = parseFloat(item.discountedAmount) || 0;
-        
-        // Calculate line total (baseAmount + taxes, or discountedAmount + taxes if discount applied)
-        const amountForTotal = discountedAmount > 0 ? discountedAmount : baseAmount;
-        const lineTotal = amountForTotal + lineTaxTotal;
-        
-        // Amount field should show baseAmount (quantity * rate)
-        const amount = baseAmount;
-        
-        console.log(`📊 Converting PO item to Bill: ${item.itemName || 'Unknown'}`);
-        console.log(`   Quantity: ${quantity}, Rate: ${rate}, BaseAmount: ${baseAmount}`);
-        console.log(`   CGST: ${cgstAmount}, SGST: ${sgstAmount}, IGST: ${igstAmount}`);
-        console.log(`   LineTaxTotal: ${lineTaxTotal}, LineTotal: ${lineTotal}`);
-        
+
         return {
           itemId: item.itemId,
           itemName: item.itemName,
@@ -1673,14 +1558,6 @@ export const convertPurchaseOrderToBill = async (req, res) => {
           quantity: quantity,
           rate: rate,
           tax: item.tax || "",
-          amount: amount,
-          baseAmount: baseAmount,
-          discountedAmount: discountedAmount,
-          cgstAmount: cgstAmount,
-          sgstAmount: sgstAmount,
-          igstAmount: igstAmount,
-          lineTaxTotal: lineTaxTotal,
-          lineTotal: lineTotal,
           taxCode: item.taxCode || "",
           taxPercent: parseFloat(item.taxPercent) || 0,
           cgstPercent: cgstPercent,
@@ -1692,19 +1569,11 @@ export const convertPurchaseOrderToBill = async (req, res) => {
         };
       });
     
-    // Calculate totals from converted items
-    const subTotal = convertedItems.reduce((sum, item) => sum + (item.baseAmount || 0), 0);
-    const totalTax = convertedItems.reduce((sum, item) => sum + (item.lineTaxTotal || 0), 0);
-    const totalTaxAmount = convertedItems.reduce((sum, item) => {
-      return sum + (item.cgstAmount || 0) + (item.sgstAmount || 0) + (item.igstAmount || 0);
-    }, 0);
-    const discountAmount = parseFloat(purchaseOrder.discountAmount) || 0;
-    const tdsTcsAmount = parseFloat(purchaseOrder.tdsTcsAmount) || 0;
-    const adjustment = parseFloat(purchaseOrder.adjustment) || 0;
-    const finalTotal = subTotal + totalTax - discountAmount - tdsTcsAmount + adjustment;
+    // Discounts, tax and totals, by the same rules as the order
+    const { items: pricedItems, totals } = priceOrderBill(purchaseOrder, convertedItems, purchaseOrder.items);
     
     console.log(`📊 PO to Bill Conversion Totals:`);
-    console.log(`   SubTotal: ${subTotal}, TotalTax: ${totalTax}, FinalTotal: ${finalTotal}`);
+    console.log(`   SubTotal: ${totals.subTotal}, TotalTax: ${totals.totalTax}, FinalTotal: ${totals.finalTotal}`);
     
     // Prepare bill data from purchase order
     const billData = {
@@ -1723,18 +1592,11 @@ export const convertPurchaseOrderToBill = async (req, res) => {
       sourceOfSupply: "",
       destinationOfSupply: "",
       warehouse: warehouse || "Warehouse",
-      items: convertedItems,
-      discount: purchaseOrder.discount || { value: "0", type: "%" },
+      items: pricedItems,
       applyDiscountAfterTax: purchaseOrder.applyDiscountAfterTax || false,
-      totalTaxAmount: totalTaxAmount,
       tdsTcsType: purchaseOrder.tdsTcsType || "TDS",
       tdsTcsTax: purchaseOrder.tdsTcsTax || "",
-      tdsTcsAmount: tdsTcsAmount,
-      adjustment: adjustment,
-      subTotal: subTotal,
-      discountAmount: discountAmount,
-      totalTax: totalTax,
-      finalTotal: finalTotal,
+      ...totals,
       notes: `Converted from Purchase Order ${purchaseOrder.orderNumber}`,
       userId: purchaseOrder.userId,
       locCode: purchaseOrder.locCode || "",
@@ -1749,15 +1611,7 @@ export const convertPurchaseOrderToBill = async (req, res) => {
     // Process the bill (update vendor balance only, NO stock addition)
     // IMPORTANT: Stock should only be added when Purchase Receive is created
     // PO → Bill conversion does NOT add stock (stock will be added later when Receive is created)
-    if (billData.finalTotal > 0) {
-      console.log(`📦 Converting PO to Bill - updating vendor balance only (stock will be added when Receive is created)`);
-      
-      // Update vendor balance only (do NOT add stock)
-      if (billData.vendorId) {
-        await updateVendorBalance(billData.vendorId, billData.finalTotal, 'add');
-        console.log(`✅ Updated vendor balance - increased payables by ${billData.finalTotal}`);
-      }
-    }
+    await syncBillVendorBalance(bill);
     
     res.status(201).json(bill);
   } catch (error) {
@@ -1824,6 +1678,7 @@ export const convertPurchaseReceiveToBill = async (req, res) => {
     }
     
     // Prepare bill items from purchase receive (use received quantities)
+    const matchedPoItems = []; // the order item for each bill item
     const billItems = purchaseReceive.items.map(receiveItem => {
       // Try multiple matching strategies
       let poItem = null;
@@ -1853,6 +1708,8 @@ export const convertPurchaseReceiveToBill = async (req, res) => {
         console.warn(`   Receive item - ItemId: ${receiveItem.itemId}, ItemName: ${receiveItem.itemName}, SKU: ${receiveItem.itemSku}, GroupId: ${receiveItem.itemGroupId}`);
       }
       
+      matchedPoItems.push(poItem);
+      
       const receivedQty = parseFloat(receiveItem.received) || 0;
       const rate = parseFloat(poItem?.rate) || 0;
       
@@ -1861,52 +1718,12 @@ export const convertPurchaseReceiveToBill = async (req, res) => {
         console.warn(`   PO item rate: ${poItem?.rate}, PO item: ${JSON.stringify(poItem ? { name: poItem.itemName, rate: poItem.rate, quantity: poItem.quantity } : 'not found')}`);
       }
       
-      // ALWAYS calculate baseAmount from received quantity and rate
-      const baseAmount = receivedQty * rate;
-      
       // Get tax percentages from PO item (use safe access)
       const cgstPercent = parseFloat(poItem?.cgstPercent) || 0;
       const sgstPercent = parseFloat(poItem?.sgstPercent) || 0;
       const igstPercent = parseFloat(poItem?.igstPercent) || 0;
       const isInterState = poItem?.isInterState || false;
-      
-      // ALWAYS recalculate tax amounts based on received quantity and baseAmount
-      // Don't use PO tax amounts directly as they're based on PO quantity, not received quantity
-      let cgstAmount = 0;
-      let sgstAmount = 0;
-      let igstAmount = 0;
-      
-      if (isInterState && igstPercent > 0) {
-        igstAmount = (baseAmount * igstPercent) / 100;
-      } else {
-        if (cgstPercent > 0) {
-          cgstAmount = (baseAmount * cgstPercent) / 100;
-        }
-        if (sgstPercent > 0) {
-          sgstAmount = (baseAmount * sgstPercent) / 100;
-        }
-      }
-      
-      // Round tax amounts to 2 decimal places
-      cgstAmount = Math.round(cgstAmount * 100) / 100;
-      sgstAmount = Math.round(sgstAmount * 100) / 100;
-      igstAmount = Math.round(igstAmount * 100) / 100;
-      
-      // Calculate line tax total
-      const lineTaxTotal = cgstAmount + sgstAmount + igstAmount;
-      
-      // Get discounted amount (if any discount was applied at item level in PO)
-      const discountedAmount = parseFloat(poItem?.discountedAmount) || 0;
-      
-      // Calculate line total
-      const amountForTotal = discountedAmount > 0 ? discountedAmount : baseAmount;
-      const lineTotal = amountForTotal + lineTaxTotal;
-      
-      console.log(`📊 Converting Receive item to Bill: ${receiveItem.itemName || 'Unknown'}`);
-      console.log(`   ReceivedQty: ${receivedQty}, Rate: ${rate}, BaseAmount: ${baseAmount}`);
-      console.log(`   CGST: ${cgstAmount}, SGST: ${sgstAmount}, IGST: ${igstAmount}`);
-      console.log(`   LineTaxTotal: ${lineTaxTotal}, LineTotal: ${lineTotal}`);
-      
+
       return {
         itemId: receiveItem.itemId,
         itemName: receiveItem.itemName,
@@ -1916,14 +1733,6 @@ export const convertPurchaseReceiveToBill = async (req, res) => {
         quantity: receivedQty,
         rate: rate,
         tax: poItem?.tax || "",
-        amount: baseAmount,
-        baseAmount: baseAmount,
-        discountedAmount: discountedAmount,
-        cgstAmount: cgstAmount,
-        sgstAmount: sgstAmount,
-        igstAmount: igstAmount,
-        lineTaxTotal: lineTaxTotal,
-        lineTotal: lineTotal,
         taxCode: poItem?.taxCode || "",
         taxPercent: parseFloat(poItem?.taxPercent) || 0,
         cgstPercent: cgstPercent,
@@ -1935,19 +1744,11 @@ export const convertPurchaseReceiveToBill = async (req, res) => {
       };
     });
     
-    // Calculate totals from converted items
-    const subTotal = billItems.reduce((sum, item) => sum + (item.baseAmount || 0), 0);
-    const totalTax = billItems.reduce((sum, item) => sum + (item.lineTaxTotal || 0), 0);
-    const totalTaxAmount = billItems.reduce((sum, item) => {
-      return sum + (item.cgstAmount || 0) + (item.sgstAmount || 0) + (item.igstAmount || 0);
-    }, 0);
-    const discountAmount = parseFloat(purchaseOrder?.discountAmount) || 0;
-    const tdsTcsAmount = parseFloat(purchaseOrder?.tdsTcsAmount) || 0;
-    const adjustment = parseFloat(purchaseOrder?.adjustment) || 0;
-    const finalTotal = subTotal + totalTax - discountAmount - tdsTcsAmount + adjustment;
+    // Discounts, tax and totals, by the same rules as the order
+    const { items: pricedItems, totals } = priceOrderBill(purchaseOrder, billItems, matchedPoItems);
     
     console.log(`📊 Receive to Bill Conversion Totals:`);
-    console.log(`   SubTotal: ${subTotal}, TotalTax: ${totalTax}, FinalTotal: ${finalTotal}`);
+    console.log(`   SubTotal: ${totals.subTotal}, TotalTax: ${totals.totalTax}, FinalTotal: ${totals.finalTotal}`);
     
     // Prepare bill data
     const billData = {
@@ -1966,18 +1767,11 @@ export const convertPurchaseReceiveToBill = async (req, res) => {
       sourceOfSupply: "",
       destinationOfSupply: "",
       warehouse: "Warehouse", // Use default since stock was already added at Receive
-      items: billItems,
-      discount: purchaseOrder?.discount || { value: "0", type: "%" },
+      items: pricedItems,
       applyDiscountAfterTax: purchaseOrder?.applyDiscountAfterTax || false,
-      totalTaxAmount: totalTaxAmount,
       tdsTcsType: purchaseOrder?.tdsTcsType || "TDS",
       tdsTcsTax: purchaseOrder?.tdsTcsTax || "",
-      tdsTcsAmount: tdsTcsAmount,
-      adjustment: adjustment,
-      subTotal: subTotal,
-      discountAmount: discountAmount,
-      totalTax: totalTax,
-      finalTotal: finalTotal,
+      ...totals,
       notes: `Converted from Purchase Receive ${purchaseReceive.receiveNumber}`,
       userId: purchaseReceive.userId,
       locCode: purchaseReceive.locCode || "",
@@ -1995,13 +1789,7 @@ export const convertPurchaseReceiveToBill = async (req, res) => {
     // So we should NOT add stock again here
     // Only update vendor balance
     
-    if (billData.finalTotal > 0) {
-      // Update vendor balance only (stock already handled at Receive stage)
-      if (billData.vendorId) {
-        await updateVendorBalance(billData.vendorId, billData.finalTotal, 'add');
-        console.log(`✅ Converted Receive to Bill - updated vendor balance only (stock already added at Receive)`);
-      }
-    }
+    await syncBillVendorBalance(bill);
     
     res.status(201).json(bill);
   } catch (error) {

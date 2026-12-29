@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import baseUrl from "../api/api";
+import baseUrl from "../api/api.js";
+import { investmentText, repeatInvestmentIds } from "../utils/investments.js";
 import { 
   X, 
   Menu, 
@@ -558,9 +559,11 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
   const branchInvestors = currentBranch
     ? investors.filter((i) => String(i.locCode) === String(currentBranch))
     : investors;
+  // Several investments in one store: show each one's date and amount
+  const repeatInvestments = repeatInvestmentIds(investors);
   const investorOptions = branchInvestors.map((i) => ({
     value: i._id,
-    label: `${i.name} (${i.investorCode})${currentBranch || !i.storeName ? "" : ` · ${i.storeName}`}`,
+    label: `${i.name} (${i.investorCode})${currentBranch || !i.storeName ? "" : ` · ${i.storeName}`}${repeatInvestments.has(i._id) ? ` · ${investmentText(i)}` : ""}`,
   }));
   const selectedInvestor = investors.find((i) => i._id === investorId);
 

@@ -85,6 +85,12 @@ const billSchema = new mongoose.Schema(
     
     // Status
     status: { type: String, default: "draft" }, // "draft", "sent", "paid", "cancelled"
+
+    // What this bill has added to the vendor's payables (utils/billVendorBalance.js)
+    countedInPayables: {
+      vendorId: { type: String, default: "" },
+      amount: { type: Number, default: 0 },
+    },
   },
   { timestamps: true }
 );

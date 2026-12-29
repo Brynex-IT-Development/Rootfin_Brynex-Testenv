@@ -651,7 +651,7 @@ const BillDetail = () => {
                         {item.taxCode || "-"}
                       </td>
                       <td className="py-3 px-4 text-sm text-[#1f2937] text-right border-r border-[#e6eafb]">
-                        {item.quantity?.toFixed(2) || "0.00"} PCS
+                        {Number(item.quantity) || 0} PCS
                       </td>
                       <td className="py-3 px-4 text-sm text-[#1f2937] text-right border-r border-[#e6eafb]">
                         {formatCurrency(item.rate || 0).replace('₹', '').trim()}

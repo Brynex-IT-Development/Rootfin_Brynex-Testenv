@@ -6,6 +6,8 @@ import Head from "../components/Head";
 import ImageUpload from "../components/ImageUpload";
 import { X, Pencil, Trash2, Plus, Settings, Search, Check, ChevronDown, Image as ImageIcon } from "lucide-react";
 import baseUrl from "../api/api";
+import { dropdownPosition } from "../utils/dropdownPosition";
+import { splitRupeeDiscount } from "../../../shared/rupeeDiscount.mjs";
 import useSidebar from "../hooks/useSidebar";
 
 const Label = ({ children, required = false }) => (
@@ -73,11 +75,7 @@ const TaxDropdown = ({ rowId, value, onChange, taxOptions, nonTaxableOptions, on
   const updatePos = () => {
     if (!buttonRef.current) return;
     const rect = buttonRef.current.getBoundingClientRect();
-    setDropdownPos({
-      top: rect.bottom + 6,
-      left: rect.left,
-      width: rect.width,
-    });
+    setDropdownPos(dropdownPosition(rect));
   };
 
   /** ⭐ Handle Open */
@@ -147,12 +145,13 @@ const TaxDropdown = ({ rowId, value, onChange, taxOptions, nonTaxableOptions, on
       style={{
         position: "fixed",
         top: dropdownPos.top,
+        bottom: dropdownPos.bottom,
         left: dropdownPos.left,
         width: dropdownPos.width,
         zIndex: 999999,
       }}
     >
-      <div className="rounded-xl shadow-xl bg-white border border-[#d7dcf5] w-[280px] overflow-hidden">
+      <div className="rounded-xl shadow-xl bg-white border border-[#d7dcf5] w-full overflow-hidden">
         <div className="flex items-center gap-2 border-b border-[#e2e8f0] px-3 py-2.5 bg-[#fafbff]">
           <Search size={14} className="text-[#94a3b8]" />
           <input
@@ -165,7 +164,7 @@ const TaxDropdown = ({ rowId, value, onChange, taxOptions, nonTaxableOptions, on
             autoFocus
           />
         </div>
-        <div className="py-2 max-h-[400px] overflow-y-auto overflow-x-hidden" style={{ scrollbarWidth: 'thin', scrollbarColor: '#d3d3d3 #f5f5f5' }}>
+        <div className="py-2 overflow-y-auto overflow-x-hidden" style={{ maxHeight: dropdownPos.listMaxHeight, scrollbarWidth: 'thin', scrollbarColor: '#d3d3d3 #f5f5f5' }}>
           <div className="px-4 pb-2 pt-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#64748b]">
             NON-TAXABLE
           </div>
@@ -1170,7 +1169,10 @@ const PurchaseOrderCreate = () => {
         setDiscountType(order.discountType || "At Transaction Level");
         setDiscount(order.discount || { value: "0", type: "%" });
         setApplyDiscountAfterTax(order.applyDiscountAfterTax || false);
-        setTotalTaxAmount(String(order.totalTaxAmount || ""));
+        // Only a tax typed in by hand stays fixed; otherwise it follows the items and discount
+        const itemsTax = (order.items || []).reduce((sum, item) => sum + (parseFloat(item.lineTaxTotal) || 0), 0);
+        const savedTax = parseFloat(order.totalTaxAmount) || 0;
+        setTotalTaxAmount(Math.abs(savedTax - itemsTax) > 0.01 ? String(savedTax) : "");
         setTdsTcsType(order.tdsTcsType || "TDS");
         setTdsTcsTax(order.tdsTcsTax || "");
         setAdjustment(String(order.adjustment || "0.00"));
@@ -1799,14 +1801,15 @@ const PurchaseOrderCreate = () => {
       }
       discountedAmount = Math.max(0, discountedAmount);
       amountForTaxCalculation = discountedAmount;
-    } else if (!useLineDiscount && !discountConfig.applyAfterTax && discountConfig.value && parseFloat(discountConfig.value) > 0) {
-      // Apply transaction-level discount (for "At Transaction Level")
+    } else if (!discountConfig.useLineDiscount && !discountConfig.applyAfterTax && discountConfig.value && parseFloat(discountConfig.value) > 0) {
+      // Apply transaction-level discount ("At Transaction Level" only; with line item
+      // discounts it is taken off in calculateTotals, so not here too)
       if (discountConfig.type === "%") {
         const discountPercent = parseFloat(discountConfig.value);
         discountedAmount = baseAmount - (baseAmount * discountPercent / 100);
       } else {
-        // Fixed amount discount (₹) - Note: For line-level, we'd need to distribute this
-        discountedAmount = baseAmount;
+        // ₹ discount: this line's share of it (worked out in calculateTotals)
+        discountedAmount = baseAmount - (discountConfig.rupeeShare || 0);
       }
       discountedAmount = Math.max(0, discountedAmount);
       amountForTaxCalculation = discountedAmount;
@@ -1869,10 +1872,19 @@ const PurchaseOrderCreate = () => {
     // Recalculate all rows to ensure they're up to date
     // This ensures that when tax changes in any row, the totals are recalculated correctly
     // Each row's tax value is read from row.tax, which is updated when tax changes
-    const recalculatedRows = tableRows.map(row => {
+    // "At Transaction Level" ₹ discount is for the whole order: share it over the lines
+    // by amount, so the sub total, tax and total all come down
+    const rupeeShares = discountType === "At Transaction Level" && discount.type !== "%"
+      ? splitRupeeDiscount(
+          tableRows.map(row => (parseFloat(row.quantity) || 0) * (parseFloat(row.rate) || 0)),
+          discount.value
+        )
+      : [];
+
+    const recalculatedRows = tableRows.map((row, index) => {
       // Always recalculate GST using the current row data (including current tax value from row.tax)
       // This ensures tax changes are immediately reflected in totals
-      const gstCalculation = calculateGSTLineItem(row, discountConfig, allTaxOptions);
+      const gstCalculation = calculateGSTLineItem(row, { ...discountConfig, rupeeShare: rupeeShares[index] }, allTaxOptions);
       return {
         ...row,
         ...gstCalculation,
@@ -2002,7 +2014,7 @@ const PurchaseOrderCreate = () => {
         if (discount.type === "%") {
           transactionDiscountAmount = (discountBase * parseFloat(discount.value)) / 100;
         } else {
-          transactionDiscountAmount = parseFloat(discount.value) || 0;
+          transactionDiscountAmount = Math.min(parseFloat(discount.value) || 0, discountBase);
         }
       }
     }
@@ -2107,7 +2119,7 @@ const PurchaseOrderCreate = () => {
       if (discount.type === "%") {
         transactionDiscountAmount = ((subTotal + totalTax) * parseFloat(discount.value)) / 100;
       } else {
-        transactionDiscountAmount = parseFloat(discount.value) || 0;
+        transactionDiscountAmount = Math.min(parseFloat(discount.value) || 0, subTotal + totalTax);
       }
     }
     
@@ -2173,6 +2185,7 @@ const PurchaseOrderCreate = () => {
     }
 
     return {
+      rows: recalculatedRows,
       subTotal: subTotal.toFixed(2),
       discountAmount: discountAmount.toFixed(2),
       taxBreakdown: finalTaxBreakdown, // Use recalculated tax breakdown if transaction discount was applied before tax
@@ -2249,7 +2262,7 @@ const PurchaseOrderCreate = () => {
       const deliveryDateObj = deliveryDate ? parseDate(deliveryDate) : null;
 
       // Prepare items array
-      const items = tableRows.map(row => ({
+      const items = totals.rows.map(row => ({
         itemId: row.itemData?._id || null,
         itemName: row.itemData?.itemName || row.item || "",
         itemSku: row.itemData?.sku || row.itemData?.itemSku || "", // Include SKU for better matching
