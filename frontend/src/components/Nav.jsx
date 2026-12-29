@@ -194,6 +194,8 @@ const buildMenu = (user, { isAdminOrSuperAdmin, isClusterManager, isFinancialHea
     }
 
     const seesAdminTools = isAdminPower || user?.locCode === "102";
+    // Branch Expenses: on the rail for store logins, in the account box for admins
+    const branchExpenses = navLink("expenses", "Branch Expenses", Receipt, "/expenses");
     const rail = [
         isAdminOrSuperAdmin && dashboard,
         navLink("daybook", "Day Book", BookOpen, "/daybook"),
@@ -205,13 +207,14 @@ const buildMenu = (user, { isAdminOrSuperAdmin, isClusterManager, isFinancialHea
         canSeeLedgers && ledgers,
         reports(hasSalesInventoryAccess, isAdminOrSuperAdmin, seesAdminTools && isAdminPower),
         income,
+        !isAdminOrSuperAdmin && branchExpenses,
         isAdminOrSuperAdmin && recordExpense,
     ].filter(Boolean);
     // These live in the account box (opened from the avatar) instead of the rail
     const account = [
         seesAdminTools && isAdminOrSuperRole && adminClose,
         seesAdminTools && isAdminOrSuperRole && lateClosures,
-        navLink("expenses", "Branch Expenses", Receipt, "/expenses"),
+        isAdminOrSuperAdmin && branchExpenses,
         seesAdminTools && isAdminOrSuperRole && navGroup("manage-users", "Manage Users", Users, MANAGE_USERS_LINKS, ["/manage-users/"]),
     ].filter(Boolean);
     return { rail, account };
