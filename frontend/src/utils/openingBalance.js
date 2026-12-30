@@ -1,3 +1,6 @@
+import { fetchManualBankOpening, manualBankStores, loadBankOpening, applyBankOpening } from "./bankOpening.js";
+import { loadReportRows } from "./incomeExpenseRows.js";
+
 export const openingDateFor = (fromDate) => {
   const [year, month, day] = String(fromDate).split("-").map(Number);
   if (!year || !month || !day) return fromDate;
@@ -5,15 +8,21 @@ export const openingDateFor = (fromDate) => {
   return new Date(Date.UTC(year, month - 1, day - 1)).toISOString().slice(0, 10);
 };
 
+// Opening balance of every store (locCodes = all of them) for the day before fromDate.
+// For a store with a manual bank balance, Bank + UPI is that balance carried forward, exactly
+// as in the Income & Expense report; for any other store it is the day's own bank and UPI.
 export const fetchOpeningBalances = async ({
   apiUrl,
   twsBaseUrl,
   locCodes,
   departmentCodes,
   fromDate,
+  includeAdminExpenses,
   signal,
 }) => {
   const openingDay = openingDateFor(fromDate);
+  const manualBank = await fetchManualBankOpening(apiUrl, fromDate, signal);
+  const manualStores = new Set(manualBankStores(manualBank, locCodes));
   const departmentCodeSet = new Set(departmentCodes);
   const fetchJson = async (url) => {
     try {
@@ -114,11 +123,11 @@ export const fetchOpeningBalances = async ({
     );
   };
 
-  return Promise.all(
+  const openingPromise = Promise.all(
     locCodes.map(async (locCode) => {
       const [saved, bankUpi] = await Promise.all([
         fetchJson(`${apiUrl}/user/getsaveCashBank?locCode=${locCode}&date=${openingDay}`),
-        dayBookBankUpi(locCode).catch((error) => {
+        manualStores.has(locCode) ? { bank: 0, upi: 0 } : dayBookBankUpi(locCode).catch((error) => {
           if (error.name !== "AbortError") {
             console.warn(`Opening Card / UPI: could not load ${locCode} for ${openingDay}:`, error);
           }
@@ -135,4 +144,13 @@ export const fetchOpeningBalances = async ({
       };
     })
   );
+  if (manualStores.size === 0) return openingPromise;
+
+  const loadRows = (from, to, stores) =>
+    loadReportRows({ apiUrl, from, to, locCodes: stores, queryAllMongo: false, includeAdminExpenses, signal });
+  const [rows, bankOpening] = await Promise.all([
+    openingPromise,
+    loadBankOpening({ manualBank, fromDate, openingDay, locCodes, loadRows }),
+  ]);
+  return applyBankOpening(rows, bankOpening);
 };

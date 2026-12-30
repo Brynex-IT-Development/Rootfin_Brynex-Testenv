@@ -4,11 +4,12 @@ import { splitStoreGroups } from "../data/storeGroups.js";
 
 // Store filter shared by the dashboard and the report pages: All / Direct /
 // Franchise / Departments / Multiple Stores, then the single stores by group.
-// value: "all" | "direct" | "franchise" | "departments" | "multiple" | a locCode.
+// value: "all" | "stores" | "direct" | "franchise" | "departments" | "multiple" | a locCode.
 // locations: the stores this user may pick ({ locCode, locName }).
 // multiStores / onMultiChange: the stores ticked for "Multiple Stores".
 // showGroups: false hides the group choices (users who only see their own store).
 // allLabel: text for "all" (e.g. "All My Stores" for cluster managers).
+// showStoresOnly: adds "All Stores" (every store, no departments) under "all".
 // chevronClassName: draws a dropdown arrow inside the box (for selects styled appearance-none).
 const StoreGroupFilter = ({
   value,
@@ -18,6 +19,7 @@ const StoreGroupFilter = ({
   onMultiChange,
   showGroups = true,
   allLabel = "All Stores",
+  showStoresOnly = false,
   disabled = false,
   label = "Store",
   selectClassName = "w-full text-[14px] font-medium text-gray-800 bg-transparent outline-none cursor-pointer",
@@ -42,10 +44,11 @@ const StoreGroupFilter = ({
             disabled={disabled}
           >
             {showGroups && <option value="all">{allLabel}</option>}
+            {showGroups && showStoresOnly && <option value="stores">All Stores</option>}
             {showGroups && direct.length > 0 && <option value="direct">Direct Stores</option>}
             {showGroups && franchise.length > 0 && <option value="franchise">Franchise Stores</option>}
             {showGroups && departments.length > 0 && <option value="departments">Departments</option>}
-            {showGroups && locations.length > 1 && <option value="multiple">Multiple Stores…</option>}
+            {showGroups && locations.length > 1 && <option value="multiple">{showStoresOnly ? "Multiple Stores / Departments…" : "Multiple Stores…"}</option>}
             {direct.length > 0 && <optgroup label="Direct Stores">{direct.map(option)}</optgroup>}
             {franchise.length > 0 && <optgroup label="Franchise Stores">{franchise.map(option)}</optgroup>}
             {departments.length > 0 && <optgroup label="Departments">{departments.map(option)}</optgroup>}

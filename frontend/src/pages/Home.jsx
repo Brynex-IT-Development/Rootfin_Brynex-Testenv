@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import Header from '../components/Header';
 import ChristmasTheme from '../components/ChristmasTheme';
 import StoreGroupFilter from '../components/StoreGroupFilter';
-import { DEPT_CODES, GROUP_FILTERS, resolveStoreFilter } from '../data/storeGroups.js';
+import { ALL_WITH_DEPARTMENTS_LABEL, DEPT_CODES, GROUP_FILTERS, resolveStoreFilter } from '../data/storeGroups.js';
 import { CalendarIcon, RefreshCw, HandCoins, Banknote, Receipt, Link2, FileText } from 'lucide-react';
 import { BarChart, Bar, Cell, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 import baseUrl from '../api/api.js';
@@ -128,6 +128,9 @@ const Dashboard = ({ isSidebarOpen }) => {
   const isClusterManager = (currentUser?.role || "").toLowerCase() === "cluster_manager";
   const clusterAllowedLocCodes = currentUser?.allowedLocCodes || [];
   const canSelectStore = isAdmin || isClusterManager || !currentUser?.locCode;
+  // Same rule as the Income & Expense report, so the bank opening balance matches it
+  const canSeeAdminExpenses = isAdmin
+    || ["admin", "superadmin", "cluster_manager", "financial_head"].includes((currentUser?.role || "").toLowerCase());
   // Users placed at head office, office, production or a warehouse keep seeing
   // all stores rather than just their department
   const userLocIsDept = DEPT_CODES.has(String(currentUser?.locCode || ""));
@@ -144,7 +147,7 @@ const Dashboard = ({ isSidebarOpen }) => {
     return d.toISOString().split('T')[0];
   });
 
-  // "all" | "direct" | "franchise" | "departments" | "multiple" | a single locCode
+  // "all" (stores + departments) | "stores" | "direct" | "franchise" | "departments" | "multiple" | a single locCode
   const [selectedStore, setSelectedStore] = useState("all");
   const [multiStores, setMultiStores] = useState([]);
   const [storeTotals, setStoreTotals] = useState({});
@@ -288,6 +291,7 @@ const Dashboard = ({ isSidebarOpen }) => {
           locCodes: ALL_LOC_CODES,
           departmentCodes: DEPT_CODES,
           fromDate: dateFrom,
+          includeAdminExpenses: canSeeAdminExpenses,
           signal,
         });
 
@@ -684,6 +688,8 @@ const Dashboard = ({ isSidebarOpen }) => {
               multiStores={multiStores}
               onMultiChange={setMultiStores}
               showGroups={canPickGroups}
+              allLabel={isClusterManager ? "All Stores" : ALL_WITH_DEPARTMENTS_LABEL}
+              showStoresOnly={deptLocations.length > 0}
               disabled={!canSelectStore && retailStores.length <= 1}
             />
             {/* From Date */}
@@ -747,7 +753,7 @@ const Dashboard = ({ isSidebarOpen }) => {
                       <button 
                         onClick={() => setSelectedStore("all")}
                         className="text-purple-400 hover:text-purple-700 ml-1 font-bold text-xs"
-                        title="Reset to All Stores"
+                        title={`Reset to ${isClusterManager ? "All Stores" : ALL_WITH_DEPARTMENTS_LABEL}`}
                       >
                         ×
                       </button>

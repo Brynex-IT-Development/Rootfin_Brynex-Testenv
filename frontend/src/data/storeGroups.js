@@ -13,11 +13,14 @@ export const isDirectStore = (locCode) => !isDepartment(locCode) && !isFranchise
 // Filter choices that stand for a group of locations; any other value is one locCode
 export const GROUP_FILTERS = {
   all: "All Stores",
+  stores: "All Stores", // every store, no departments
   direct: "Direct Stores",
   franchise: "Franchise Stores",
   departments: "Departments",
   multiple: "Multiple Stores",
 };
+// Name of "all" where it is offered next to "stores" (dashboard, Income & Expense report)
+export const ALL_WITH_DEPARTMENTS_LABEL = "All Stores + Departments";
 export const isGroupFilter = (value) => Object.prototype.hasOwnProperty.call(GROUP_FILTERS, value);
 
 // Splits a list of locations ({ locCode, ... }) into the three groups, keeping order
@@ -33,6 +36,7 @@ export const resolveStoreFilter = (value, locations, multiple = []) => {
   const groups = splitStoreGroups(locations);
   switch (value) {
     case "all": return null;
+    case "stores": return [...groups.direct, ...groups.franchise].map((l) => String(l.locCode));
     case "direct": return groups.direct.map((l) => String(l.locCode));
     case "franchise": return groups.franchise.map((l) => String(l.locCode));
     case "departments": return groups.departments.map((l) => String(l.locCode));

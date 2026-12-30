@@ -7,14 +7,18 @@
 // 3. Save it:
 //      node scripts/set-bank-opening-balance.js --save
 //
+// To remove a saved balance, set every amount to null and save with the same START_DATE.
 // Made a mistake? Correct the amount and save again: the same START_DATE is replaced.
 // To start fresh again later, use a new START_DATE; the old one is kept for older reports.
 // Uses the development database; for production put NODE_ENV=production in front.
 
 const START_DATE = "2026-12-30";
 
-// null = not filled in (counts as 0). If several stores share one bank account and you
-// only know the account's total, put the total on one of them and leave the others null.
+// null = no manual balance: the store keeps the old bank amount (the previous day's
+//        bank and UPI, not carried forward).
+// 0    = the store starts at zero and is carried forward from there.
+// If several stores share one bank account and you only know the account's total, put the
+// total on one of them and 0 (not null) on the others.
 const BALANCES = {
   "144": null, // Z-Edapally
   "100": null, // Z-Edappal
@@ -75,24 +79,34 @@ const rupees = (n) => `₹${n.toLocaleString("en-IN")}`;
 console.log(`Opening Bank + UPI at the start of ${START_DATE}:`);
 filled.forEach(([locCode, amount]) => console.log(`  ${locCode}: ${rupees(amount)}`));
 console.log(`  Total: ${rupees(filled.reduce((sum, [, amount]) => sum + amount, 0))}`);
-console.log(`  ${Object.keys(BALANCES).length - filled.length} store(s) not filled in: they start at ₹0`);
+console.log(`  ${Object.keys(BALANCES).length - filled.length} store(s) not filled in: they keep the old bank amount`);
 
 if (!process.argv.includes("--save")) {
-  console.log("\nNothing saved. Run again with --save to save it.");
+  console.log(filled.length > 0
+    ? "\nNothing saved. Run again with --save to save it."
+    : `\nNothing changed. Run again with --save to remove the saved balance of ${START_DATE}, if there is one.`);
   process.exit(0);
 }
-if (filled.length === 0) fail("No amounts filled in, so nothing was saved.");
 
 const { default: connectMongoDB } = await import("../db/database.js");
 const { default: BankOpeningBalance } = await import("../model/BankOpeningBalance.js");
 try {
   await connectMongoDB();
-  await BankOpeningBalance.findOneAndUpdate(
-    { startDate: START_DATE },
-    { $set: { balances: Object.fromEntries(filled) } },
-    { upsert: true, runValidators: true }
-  );
-  console.log(`✅ Saved in the ${env} database "${mongoose.connection.name}".`);
+  const where = `the ${env} database "${mongoose.connection.name}"`;
+  if (filled.length === 0) {
+    // Nothing filled in: go back to the old bank amounts
+    const { deletedCount } = await BankOpeningBalance.deleteOne({ startDate: START_DATE });
+    console.log(deletedCount
+      ? `✅ Removed the manual balance of ${START_DATE} from ${where}.`
+      : `No manual balance of ${START_DATE} in ${where}, nothing to remove.`);
+  } else {
+    await BankOpeningBalance.findOneAndUpdate(
+      { startDate: START_DATE },
+      { $set: { balances: Object.fromEntries(filled) } },
+      { upsert: true, runValidators: true }
+    );
+    console.log(`✅ Saved in ${where}.`);
+  }
 } catch (error) {
   console.error("❌ Could not save:", error.message);
   process.exitCode = 1;
