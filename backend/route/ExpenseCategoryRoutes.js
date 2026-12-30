@@ -9,6 +9,7 @@ import {
   getBankAccounts,
   createBankAccount,
 } from "../controllers/BankAccountController.js";
+import { getBankOpeningBalance } from "../controllers/BankOpeningBalanceController.js";
 
 const router = express.Router();
 
@@ -26,5 +27,8 @@ router
   .route("/bank-accounts")
   .get(getBankAccounts)
   .post(createBankAccount);
+
+// Manual opening Bank + UPI balance (Income & Expense report)
+router.get("/bank-opening-balance", getBankOpeningBalance);
 
 export default router;

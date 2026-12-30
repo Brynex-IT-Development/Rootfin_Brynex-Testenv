@@ -1,0 +1,101 @@
+// Sets the opening Bank + UPI balance used by the Income & Expense report.
+//
+// 1. Fill in the amounts below: each store's full Bank + UPI balance at the START
+//    of START_DATE (the closing balance of the day before).
+// 2. From the backend folder, check it (nothing is saved):
+//      node scripts/set-bank-opening-balance.js
+// 3. Save it:
+//      node scripts/set-bank-opening-balance.js --save
+//
+// Made a mistake? Correct the amount and save again: the same START_DATE is replaced.
+// To start fresh again later, use a new START_DATE; the old one is kept for older reports.
+// Uses the development database; for production put NODE_ENV=production in front.
+
+const START_DATE = "2026-12-30";
+
+// null = not filled in (counts as 0). If several stores share one bank account and you
+// only know the account's total, put the total on one of them and leave the others null.
+const BALANCES = {
+  "144": null, // Z-Edapally
+  "100": null, // Z-Edappal
+  "133": null, // Z-Perinthalmanna
+  "122": null, // Z-Kottakkal
+  "700": null, // SG-Trivandrum
+  "701": null, // G-Kottayam
+  "702": null, // G-Edappally
+  "703": null, // G-Perumbavoor
+  "704": null, // G-Thrissur
+  "705": null, // G-Palakkad
+  "706": null, // G-Chavakkad
+  "707": null, // G-Edappal
+  "708": null, // G-Vadakara
+  "709": null, // G-Perinthalmanna
+  "710": null, // G-Manjeri
+  "711": null, // G-Kottakkal
+  "712": null, // G-Calicut
+  "716": null, // G-Kannur
+  "717": null, // G-Kalpetta
+  "718": null, // G-Mg Road
+  "555": null, // Dappr Squad
+  "759": null, // HEAD OFFICE01
+  "102": null, // Office
+  "101": null, // Production
+  "858": null, // Warehouse
+  "103": null, // WAREHOUSE
+};
+
+// ── nothing to change below ─────────────────────────────────
+import path from "path";
+import { fileURLToPath } from "url";
+import dotenv from "dotenv";
+import mongoose from "mongoose";
+
+process.chdir(path.join(path.dirname(fileURLToPath(import.meta.url)), "..")); // .env files are in backend/
+const env = process.env.NODE_ENV || "development";
+dotenv.config({ path: `.env.${env}` });
+dotenv.config(); // fills in only what the file above didn't set
+
+const fail = (message) => {
+  console.error(`❌ ${message}`);
+  process.exit(1);
+};
+
+const day = new Date(`${START_DATE}T00:00:00Z`);
+if (!/^\d{4}-\d{2}-\d{2}$/.test(START_DATE) || isNaN(day) || day.toISOString().slice(0, 10) !== START_DATE) {
+  fail(`START_DATE "${START_DATE}" is not a valid YYYY-MM-DD date.`);
+}
+for (const [locCode, amount] of Object.entries(BALANCES)) {
+  if (amount !== null && !Number.isFinite(amount)) {
+    fail(`Store ${locCode}: ${JSON.stringify(amount)} is not a number. Write it without quotes or commas, e.g. 125000.50`);
+  }
+}
+
+const filled = Object.entries(BALANCES).filter(([, amount]) => amount !== null);
+const rupees = (n) => `₹${n.toLocaleString("en-IN")}`;
+console.log(`Opening Bank + UPI at the start of ${START_DATE}:`);
+filled.forEach(([locCode, amount]) => console.log(`  ${locCode}: ${rupees(amount)}`));
+console.log(`  Total: ${rupees(filled.reduce((sum, [, amount]) => sum + amount, 0))}`);
+console.log(`  ${Object.keys(BALANCES).length - filled.length} store(s) not filled in: they start at ₹0`);
+
+if (!process.argv.includes("--save")) {
+  console.log("\nNothing saved. Run again with --save to save it.");
+  process.exit(0);
+}
+if (filled.length === 0) fail("No amounts filled in, so nothing was saved.");
+
+const { default: connectMongoDB } = await import("../db/database.js");
+const { default: BankOpeningBalance } = await import("../model/BankOpeningBalance.js");
+try {
+  await connectMongoDB();
+  await BankOpeningBalance.findOneAndUpdate(
+    { startDate: START_DATE },
+    { $set: { balances: Object.fromEntries(filled) } },
+    { upsert: true, runValidators: true }
+  );
+  console.log(`✅ Saved in the ${env} database "${mongoose.connection.name}".`);
+} catch (error) {
+  console.error("❌ Could not save:", error.message);
+  process.exitCode = 1;
+} finally {
+  await mongoose.disconnect();
+}
