@@ -258,6 +258,15 @@ const fallbackLocations = [
   { locName: "Dappr Squad", locCode: "555" }
 ];
 
+// Bank to Bank Transfers are made from New Entry too, but aren't expenses:
+// they have their own type and no direct / indirect expenseType
+const isBankTransfer = (tx) => (tx.type || "").toLowerCase() === "bank transfer";
+
+const getBankAccountText = (tx) =>
+  isBankTransfer(tx) && tx.toBankAccount
+    ? `${tx.bankAccount || "-"} → ${tx.toBankAccount}`
+    : tx.bankAccount || "";
+
 const RecordExpenses = () => {
   const isSidebarOpen = useSidebar();
   const navigate = useNavigate();
@@ -310,8 +319,10 @@ const RecordExpenses = () => {
       const json = await res.json();
       const list = json.data || json || [];
       
-      // Filter out only Direct and Indirect Expense transactions (exclude standard expenses from Expenses.jsx)
+      // Keep only what New Entry creates: Direct / Indirect expenses and Bank to Bank
+      // Transfers (exclude standard expenses from Expenses.jsx)
       const expenseList = list.filter(item => {
+        if (isBankTransfer(item)) return true;
         const isExpense = (item.type || "").toLowerCase() === "expense";
         if (!isExpense) return false;
         const isDirect = item.expenseType === "direct" || (item.remark || "").includes("[DIRECT");
@@ -335,10 +346,11 @@ const RecordExpenses = () => {
   // Filtered expenses based on client filters
   const filteredTransactions = useMemo(() => {
     return transactions.filter(tx => {
-      // Must be direct or indirect expense
+      // Must be direct or indirect expense, or a bank transfer
+      const isTransfer = isBankTransfer(tx);
       const isDirect = tx.expenseType === "direct" || (tx.remark || "").includes("[DIRECT");
       const isIndirect = tx.expenseType === "indirect" || (tx.remark || "").includes("[INDIRECT");
-      if (!isDirect && !isIndirect) return false;
+      if (!isDirect && !isIndirect && !isTransfer) return false;
 
       // Search filter (category or remarks)
       if (searchTerm.trim()) {
@@ -362,6 +374,7 @@ const RecordExpenses = () => {
       if (selectedExpenseType !== "all") {
         if (selectedExpenseType === "direct" && !isDirect) return false;
         if (selectedExpenseType === "indirect" && !isIndirect) return false;
+        if (selectedExpenseType === "bank-transfer" && !isTransfer) return false;
       }
 
       // Payment Type filter
@@ -525,12 +538,12 @@ const RecordExpenses = () => {
         tenant: tx.tenantName || "-",
         ledgerDate: tx.periodDate ? tx.periodDate.split("T")[0] : "-",
         branch: getBranchName(tx.locCode),
-        expenseType: isDirect ? "Direct" : "Indirect",
+        expenseType: isBankTransfer(tx) ? "Bank Transfer" : isDirect ? "Direct" : "Indirect",
         paymentMethod: (tx.paymentMethod || "CASH").toUpperCase() + (tx.transferMode ? ` (${tx.transferMode})` : ""),
-        bankAccount: tx.bankAccount || "-",
+        bankAccount: getBankAccountText(tx) || "-",
         amount: rawAmount,
         remarks: getCleanRemark(tx.remark),
-        attachment: attachmentLink,
+        attachment: isBankTransfer(tx) ? "-" : attachmentLink,
       };
     });
   }, [filteredTransactions]);
@@ -663,6 +676,7 @@ const RecordExpenses = () => {
                 <option value="all">All Types</option>
                 <option value="direct">Direct</option>
                 <option value="indirect">Indirect</option>
+                <option value="bank-transfer">Bank Transfer</option>
               </select>
               <ChevronDown size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
             </div>
@@ -777,7 +791,11 @@ const RecordExpenses = () => {
 
                         {/* Expense Type Badge */}
                         <td className="py-4 px-5 text-center">
-                          {isDirect ? (
+                          {isBankTransfer(tx) ? (
+                            <span className="inline-block px-3 py-1 rounded-full text-xs font-bold bg-[#DBEAFE] text-[#2563EB] whitespace-nowrap">
+                              Bank Transfer
+                            </span>
+                          ) : isDirect ? (
                             <span className="inline-block px-3 py-1 rounded-full text-xs font-bold bg-[#FFEDD5] text-[#EA580C]">
                               Direct
                             </span>
@@ -820,7 +838,7 @@ const RecordExpenses = () => {
 
                         {/* Bank Account */}
                         <td className="py-4 px-5 text-xs text-gray-600 whitespace-nowrap">
-                          {tx.bankAccount || <span className="text-gray-300">—</span>}
+                          {getBankAccountText(tx) || <span className="text-gray-300">—</span>}
                         </td>
 
                         {/* Amount */}
