@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import Select from "react-select";
 import baseUrl from '../api/api.js';
 import SalesByGroupView from '../components/SalesByGroupView.jsx';
+import InvoicesIncomeView from '../components/InvoicesIncomeView.jsx';
 import { CSVLink } from 'react-csv';
 import { Helmet } from "react-helmet";
 import { FiDownload, FiSearch, FiPackage, FiBarChart2 } from "react-icons/fi";
@@ -63,6 +64,12 @@ const InventoryReport = () => {
     return today.toISOString().split('T')[0];
   });
   const [selectedCategory, setSelectedCategory] = useState("all");
+  // Date range for the Invoices & Income report: this month up to today
+  const [salesRange, setSalesRange] = useState(() => {
+    const now = new Date();
+    const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    return { from: `${month}-01`, to: `${month}-${String(now.getDate()).padStart(2, '0')}` };
+  });
 
   const currentUser = JSON.parse(localStorage.getItem("rootfinuser"));
   const isAdmin = (currentUser?.power || "").toLowerCase() === "admin";
@@ -126,7 +133,8 @@ const InventoryReport = () => {
     { value: "summary", label: "Inventory Summary" },
     { value: "stock-summary", label: "Stock Summary" },
     { value: "opening-stock", label: "Opening Stock Report" },
-    { value: "stock-on-hand", label: "Stock On Hand Report" }
+    { value: "stock-on-hand", label: "Stock On Hand Report" },
+    { value: "invoices-income", label: "Invoices & Income" }
   ];
 
   const categoryOptions = [
@@ -135,7 +143,14 @@ const InventoryReport = () => {
     { value: "shoe", label: "Shoe Sales" }
   ];
 
+  const storeName = (locCode) =>
+    storeOptions.find(s => s.value === String(locCode))?.label || locCode || "-";
+
   const fetchReport = async () => {
+    if (reportType === "invoices-income" && (!salesRange.from || !salesRange.to || salesRange.from > salesRange.to)) {
+      alert("Please select a valid From and To date.");
+      return;
+    }
     setLoading(true);
     try {
       const endpoint = `api/reports/inventory/${reportType}`;
@@ -174,6 +189,18 @@ const InventoryReport = () => {
         }
         if (endDate) {
           params.append('endDate', endDate);
+        }
+      }
+
+      // Add date range and store codes for the invoices & income report
+      if (reportType === "invoices-income") {
+        params.append('startDate', salesRange.from);
+        params.append('endDate', salesRange.to);
+        if (canChooseStore) {
+          const codes = selectedStore !== "All Stores"
+            ? [selectedStore]
+            : isClusterManager ? clusterAllowedLocCodes : [];
+          if (codes.length > 0) params.append('storeLocCodes', codes.join(','));
         }
       }
 
@@ -255,6 +282,38 @@ const InventoryReport = () => {
         "Stock Value": item.stockValue,
         "Group Name": item.itemGroupName || ''
       })) || [];
+    } else if (type === "invoices-income") {
+      const csvDate = (d) => new Date(d).toLocaleDateString('en-IN', { timeZone: 'UTC' });
+      csv = [
+        ...(data.invoices || []).map(inv => ({
+          Type: "Invoice",
+          Date: csvDate(inv.date),
+          "Invoice / Entry No": inv.invoiceNumber,
+          Store: inv.branch || storeName(inv.locCode),
+          Customer: inv.customer,
+          Category: inv.category,
+          "Items / Remarks": inv.items.join("; "),
+          Quantity: inv.quantity,
+          Payment: inv.paymentMethod,
+          Discount: inv.discount,
+          Amount: inv.total
+        })),
+        ...(data.incomeEntries || []).map(entry => ({
+          Type: "Income",
+          Date: csvDate(entry.date),
+          "Invoice / Entry No": entry.invoiceNumber,
+          Store: storeName(entry.locCode),
+          Customer: "",
+          Category: entry.category,
+          "Items / Remarks": entry.remark,
+          Quantity: entry.quantity,
+          Payment: entry.paymentMethod === "split"
+            ? `Split (CASH ${entry.cash}, BANK ${entry.bank}, UPI ${entry.upi})`
+            : entry.paymentMethod,
+          Discount: "",
+          Amount: entry.amount
+        }))
+      ];
     }
     setCsvData(csv);
   };
@@ -905,6 +964,19 @@ const InventoryReport = () => {
               </div>
             )}
 
+            {/* Date range for the invoices & income report */}
+            {reportType === "invoices-income" && [["from", "From Date"], ["to", "To Date"]].map(([key, label]) => (
+              <div key={key}>
+                <label style={{ display: "block", marginBottom: "8px", fontWeight: "500", color: "#495057", fontSize: "14px" }}>{label}</label>
+                <input
+                  type="date"
+                  value={salesRange[key]}
+                  onChange={(e) => setSalesRange(prev => ({ ...prev, [key]: e.target.value }))}
+                  style={{ width: "100%", padding: "12px 16px", borderRadius: "8px", border: "1px solid #dee2e6", fontSize: "14px" }}
+                />
+              </div>
+            ))}
+
             {/* Date Range Picker - Show only for stock-on-hand report */}
             {reportType === "stock-on-hand" && (
               <>
@@ -1109,6 +1181,8 @@ const InventoryReport = () => {
             border: "1px solid #e9ecef",
             animation: "fadeIn 0.5s ease-in-out"
           }}>
+            {reportType === "invoices-income" && <InvoicesIncomeView data={reportData} storeName={storeName} />}
+
             {reportType === "summary" && (
               <>
                 <div style={{ 

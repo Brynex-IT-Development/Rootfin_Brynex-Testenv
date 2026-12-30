@@ -5,7 +5,8 @@ import {
   getInventoryValuation,
   getInventoryAging,
   getOpeningStockReport,
-  getStockOnHandReport
+  getStockOnHandReport,
+  getInvoicesAndIncomeReport
 } from "../controllers/InventoryReportController.js";
 
 const router = express.Router();
@@ -16,5 +17,6 @@ router.get("/valuation", getInventoryValuation);
 router.get("/aging", getInventoryAging);
 router.get("/opening-stock", getOpeningStockReport);
 router.get("/stock-on-hand", getStockOnHandReport);
+router.get("/invoices-income", getInvoicesAndIncomeReport);
 
 export default router;

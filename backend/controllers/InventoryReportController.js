@@ -1,6 +1,7 @@
 import ShoeItem from "../model/ShoeItem.js";
 import ItemGroup from "../model/ItemGroup.js";
 import SalesInvoice from "../model/SalesInvoice.js";
+import Transaction from "../model/Transaction.js";
 import TransferOrder from "../model/TransferOrder.js";
 import PurchaseReceive from "../model/PurchaseReceive.js";
 import MongoInventoryAdjustment from "../model/InventoryAdjustment.js";
@@ -1763,5 +1764,121 @@ export const getStockOnHandReport = async (req, res) => {
       message: "Server error", 
       error: error.message 
     });
+  }
+};
+
+// Sales invoices plus the entries made on the Income page, for a date range.
+// storeLocCodes: comma-separated locCodes to report on (empty = all stores, main admin only)
+export const getInvoicesAndIncomeReport = async (req, res) => {
+  try {
+    const { userId, locCode, warehouse, allowedLocCodes, storeLocCodes, startDate, endDate } = req.query;
+
+    const from = new Date(startDate);
+    const to = new Date(endDate);
+    if (!startDate || !endDate || isNaN(from) || isNaN(to)) {
+      return res.status(400).json({ success: false, message: "Valid startDate and endDate are required" });
+    }
+    from.setUTCHours(0, 0, 0, 0);
+    to.setUTCHours(23, 59, 59, 999);
+
+    const isMainAdmin =
+      (userId || "").toLowerCase() === "officebrynex@gmail.com" || ["858", "103"].includes(locCode);
+    const split = (value) => (value || "").split(",").map(s => s.trim()).filter(Boolean);
+    const requestedCodes = split(storeLocCodes);
+    const clusterLabels = split(allowedLocCodes);
+
+    // null = every store
+    let codes;
+    if (isMainAdmin || clusterLabels.length > 0) {
+      codes = requestedCodes.length > 0 ? requestedCodes : isMainAdmin ? null : [];
+    } else {
+      codes = locCode ? [locCode] : [];
+    }
+
+    const invoiceQuery = { invoiceDate: { $gte: from, $lte: to } };
+    // Invoices save their own transaction, usually also with type "income".
+    // Those carry a customer name; Income page entries never do.
+    const incomeQuery = {
+      date: { $gte: from, $lte: to },
+      type: /^income$/i,
+      customerName: { $in: ["", null] },
+      invoiceNo: { $not: /^(INV|RTN|RET)-/i }
+    };
+
+    if (codes) {
+      // Old invoices may have no locCode, only a branch / warehouse name
+      const labels = warehouse && warehouse !== "All Stores" ? [warehouse] : clusterLabels;
+      const names = labels.flatMap(label =>
+        // Production / Office are mapped to Warehouse for stock; don't show them its invoices
+        normalizeWarehouseName(label) === "Warehouse" && label.toLowerCase() !== "warehouse"
+          ? [label]
+          : getWarehouseNameVariations(label)
+      );
+      invoiceQuery.$or = [
+        { locCode: { $in: codes } },
+        { locCode: { $in: ["", null] }, branch: { $in: names } },
+        { locCode: { $in: ["", null] }, warehouse: { $in: names } }
+      ];
+      incomeQuery.locCode = { $in: codes };
+    }
+
+    const [invoiceDocs, incomeDocs] = await Promise.all([
+      SalesInvoice.find(invoiceQuery).select("-lineItems.itemData").sort({ invoiceDate: -1, createdAt: -1 }).lean(),
+      Transaction.find(incomeQuery).select("-attachment").sort({ date: -1, createdAt: -1 }).lean()
+    ]);
+
+    const invoices = invoiceDocs.map(inv => {
+      const lineItems = inv.lineItems || [];
+      const splitText = Object.entries(inv.splitPaymentAmounts || {})
+        .filter(([, value]) => Number(value))
+        .map(([method, value]) => `${method.toUpperCase()} ${value}`)
+        .join(", ");
+      return {
+        id: inv._id,
+        invoiceNumber: inv.invoiceNumber,
+        date: inv.invoiceDate,
+        customer: inv.customer,
+        locCode: inv.locCode || "",
+        branch: inv.branch || inv.warehouse || "",
+        category: inv.subCategory || inv.category || "",
+        items: lineItems.map(li => `${li.item || li.itemSku || "Item"}${li.size ? ` (${li.size})` : ""} x ${li.quantity || 0}`),
+        quantity: lineItems.reduce((sum, li) => sum + (Number(li.quantity) || 0), 0),
+        paymentMethod: inv.isSplitPayment ? `Split${splitText ? ` (${splitText})` : ""}` : inv.paymentMethod || "",
+        discount: Number(inv.discountAmount) || 0,
+        total: Number(inv.finalTotal) || 0
+      };
+    });
+
+    const incomeEntries = incomeDocs.map(tx => ({
+      id: tx._id,
+      invoiceNumber: tx.invoiceNo,
+      date: tx.date,
+      locCode: tx.locCode,
+      category: tx.category,
+      remark: tx.remark || "",
+      quantity: tx.quantity || "",
+      paymentMethod: tx.paymentMethod,
+      cash: Number(tx.cash) || 0,
+      bank: Number(tx.bank) || 0,
+      upi: Number(tx.upi) || 0,
+      amount: Number(tx.amount) || 0
+    }));
+
+    res.status(200).json({
+      success: true,
+      data: {
+        summary: {
+          invoiceCount: invoices.length,
+          invoiceTotal: invoices.reduce((sum, i) => sum + i.total, 0),
+          incomeCount: incomeEntries.length,
+          incomeTotal: incomeEntries.reduce((sum, i) => sum + i.amount, 0)
+        },
+        invoices,
+        incomeEntries
+      }
+    });
+  } catch (error) {
+    console.error("Get invoices and income report error:", error);
+    res.status(500).json({ success: false, message: "Server error", error: error.message });
   }
 };

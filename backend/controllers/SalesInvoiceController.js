@@ -257,6 +257,10 @@ export const createSalesInvoice = async (req, res) => {
   }
 };
 
+// Pieces on an invoice (one line of 3 shoes = 3), as the string Transaction.quantity stores
+export const totalPieces = (lineItems) =>
+  String((lineItems || []).reduce((sum, li) => sum + (Number(li.quantity) || 0), 0));
+
 // Helper function to create financial transaction
 const createFinancialTransaction = async (invoice) => {
   try {
@@ -335,7 +339,7 @@ const createFinancialTransaction = async (invoice) => {
       paymentMethod: paymentMethodForTransaction,
       date: invoice.invoiceDate,
       locCode: locCode,
-      quantity: invoice.lineItems?.length.toString() || "0",
+      quantity: totalPieces(invoice.lineItems),
       customerName: invoice.customer,
       totalTransaction: invoice.finalTotal
     };
@@ -434,7 +438,7 @@ const updateFinancialTransaction = async (invoice) => {
       paymentMethod: paymentMethodForTransaction,
       date: invoice.invoiceDate,
       locCode: locCode,
-      quantity: invoice.lineItems?.length.toString() || "0",
+      quantity: totalPieces(invoice.lineItems),
       customerName: invoice.customer,
       totalTransaction: invoice.finalTotal
     };

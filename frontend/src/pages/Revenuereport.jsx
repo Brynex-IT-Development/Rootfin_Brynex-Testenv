@@ -1,16 +1,23 @@
 import { useMemo, useState } from "react";
 import Header from '../components/Header.jsx';
 import useFetch from '../hooks/useFetch.jsx';
+import baseUrl from '../api/api.js';
 import { Helmet } from "react-helmet";
 import { useSidebar } from '../hooks/useSidebar.js';
 import { Calendar, Download, Printer } from "lucide-react";
 import html2pdf from 'html2pdf.js';
+
+// Never cached, so an income that was just added shows up on the next fetch
+const INCOME_FETCH_OPTIONS = { useCache: false };
+
+const toTitleCase = (text) => (text || "").replace(/\b\w/g, (c) => c.toUpperCase());
 
 const Revenuereport = () => {
     const [fromDate, setFromDate] = useState("");
     const [toDate, setToDate] = useState("");
     const [apiUrl, setApiUrl] = useState("");
     const [apiUrl1, setApiUrl1] = useState("");
+    const [incomeUrl, setIncomeUrl] = useState("");
     const [fetched, setFetched] = useState(false);
     const [categoryFilter, setCategoryFilter] = useState("All");
 
@@ -27,13 +34,16 @@ const Revenuereport = () => {
         const updatedApiUrl1 = `${baseUrl1}/GetRentoutList?LocCode=${currentusers.locCode}&DateFrom=${fromDate}&DateTo=${toDate}`;
         setApiUrl(updatedApiUrl);
         setApiUrl1(updatedApiUrl1);
+        // The timestamp makes every click on Fetch Data reload, even for the same dates
+        setIncomeUrl(`${baseUrl.baseUrl}user/Getpayment?LocCode=${currentusers.locCode}&DateFrom=${fromDate}&DateTo=${toDate}&t=${Date.now()}`);
         setFetched(true);
     };
 
     const fetchOptions = useMemo(() => ({}), []);
     const { data, loading: loadingBooking } = useFetch(apiUrl, fetchOptions);
     const { data: data1, loading: loadingRentout } = useFetch(apiUrl1, fetchOptions);
-    const loading = loadingBooking || loadingRentout;
+    const { data: incomeData, loading: loadingIncome, error: incomeError } = useFetch(incomeUrl, INCOME_FETCH_OPTIONS);
+    const loading = loadingBooking || loadingRentout || loadingIncome;
 
     const bookingTransactions = useMemo(() => {
         return (data?.dataSet?.data || []).map(transaction => ({
@@ -70,14 +80,47 @@ const Revenuereport = () => {
         });
     }, [data1]);
 
+    // Sales invoices, their returns, and entries made on the Income page.
+    // Creating an invoice also saves a transaction, so one request returns them all.
+    const incomeTransactions = useMemo(() => {
+        if (incomeError) return [];
+        return (incomeData?.data || []).flatMap((t) => {
+            const type = (t.type || "").toLowerCase().trim();
+            const category = (t.category || "").toLowerCase().trim();
+            const invoiceNo = t.invoiceNo || "";
+            const isReturn = /^(RTN|RET)-/i.test(invoiceNo)
+                || (/^INV-/i.test(invoiceNo) && ["return", "refund", "cancel"].includes(type));
+            // Income page entries never have a customer name; invoices do
+            const isSale = !isReturn && type === "income" && (/^INV-/i.test(invoiceNo) || !!t.customerName);
+            // Bank to Cash only moves the store's own money, it is not revenue
+            const isIncomeEntry = !isReturn && !isSale && type === "income" && category !== "bank to cash";
+            if (!isReturn && !isSale && !isIncomeEntry) return [];
+
+            // Returns take money, quantity and bill value back out of the totals
+            const signed = (value) => (isReturn ? -Math.abs(Number(value) || 0) : Number(value) || 0);
+            return [{
+                date: t.date || "",
+                dateOnly: true,
+                invoiceNo: invoiceNo || "-",
+                customerName: t.customerName || "-",
+                Category: isReturn ? "Sales Return" : isSale ? "Sales" : "Income",
+                SubCategory: toTitleCase(isIncomeEntry ? t.category : t.subCategory || t.category) || "-",
+                quantity: signed(t.quantity),
+                billValue: isIncomeEntry ? 0 : signed(t.billValue),
+                amount: signed(t.amount),
+                notABill: !isSale,
+            }];
+        });
+    }, [incomeData, incomeError]);
+
     const allTransactions = useMemo(() => {
-        const list = [...rentOutTransactions, ...bookingTransactions];
+        const list = [...rentOutTransactions, ...bookingTransactions, ...incomeTransactions];
         return list.sort((a, b) => {
             const dateA = new Date(a.date).getTime() || 0;
             const dateB = new Date(b.date).getTime() || 0;
             return dateA - dateB;
         });
-    }, [rentOutTransactions, bookingTransactions]);
+    }, [rentOutTransactions, bookingTransactions, incomeTransactions]);
 
     const filteredTransactions = useMemo(() => {
         if (categoryFilter === "All") return allTransactions;
@@ -94,6 +137,11 @@ const Revenuereport = () => {
         const seen = new Set();
         let bills = 0, quantity = 0, billValue = 0;
         filteredTransactions.forEach((t) => {
+            if (t.notABill) {
+                quantity += t.quantity || 0;
+                billValue += t.billValue || 0;
+                return;
+            }
             const key = t.invoiceNo && t.invoiceNo !== "-" ? t.invoiceNo : null;
             if (key && seen.has(key)) return;
             if (key) seen.add(key);
@@ -109,11 +157,12 @@ const Revenuereport = () => {
         return new Intl.NumberFormat('en-IN').format(num);
     };
 
-    const formatDate = (dateString) => {
+    const formatDate = (dateString, dateOnly = false) => {
         if (!dateString) return "-";
         const d = new Date(dateString);
         if (isNaN(d)) return dateString;
         const datePart = d.toLocaleDateString("en-GB", { day: '2-digit', month: 'short', year: 'numeric' });
+        if (dateOnly) return datePart;
         const timePart = d.toLocaleTimeString("en-US", { hour: '2-digit', minute: '2-digit', hour12: true }).toLowerCase();
         return (
             <div className="flex flex-col leading-tight">
@@ -134,7 +183,7 @@ const Revenuereport = () => {
         if (filteredTransactions.length === 0) return;
         const csvRows = [['Date', 'Invoice No.', 'Customer Name', 'Category', 'Subcategory', 'Bill Count', 'Quantity', 'Bill Value', 'Income']];
         filteredTransactions.forEach(item => {
-            csvRows.push([formatDateCSV(item.date), item.invoiceNo || "-", item.customerName || "-", item.Category, item.SubCategory, 1, item.quantity || 0, item.billValue || 0, item.amount || 0]);
+            csvRows.push([formatDateCSV(item.date), item.invoiceNo || "-", item.customerName || "-", item.Category, item.SubCategory, item.notABill ? 0 : 1, item.quantity || 0, item.billValue || 0, item.amount || 0]);
         });
         csvRows.push(['TOTAL', '', '', '', '', billTotals.bills, billTotals.quantity, billTotals.billValue, filteredTotal]);
         const csvContent = "data:text/csv;charset=utf-8," + csvRows.map(e => e.join(",")).join("\n");
@@ -223,6 +272,9 @@ const Revenuereport = () => {
                                 <option value="All">All</option>
                                 <option value="Booking">Booking</option>
                                 <option value="Rent Out">Rent Out</option>
+                                <option value="Sales">Sales</option>
+                                <option value="Sales Return">Sales Return</option>
+                                <option value="Income">Income</option>
                             </select>
                         </div>
                     </div>
@@ -246,6 +298,9 @@ const Revenuereport = () => {
                 </div>
 
                 {/* Table */}
+                {incomeError && !loading && (
+                    <p className="px-6 mt-4 text-sm text-red-600">Could not load sales invoices and income entries. Click Fetch Data to try again.</p>
+                )}
                 <div id="report-table-container" className="px-6 pb-12 mt-5">
                     <div className="border border-gray-200 overflow-hidden">
                         <table className="w-full text-sm">
@@ -279,7 +334,7 @@ const Revenuereport = () => {
                                     filteredTransactions.map((transaction, index) => (
                                         <tr key={index} className="border-b border-gray-100 hover:bg-gray-50 transition-colors bg-white">
                                             <td className="px-5 py-[14px] text-gray-700 whitespace-nowrap align-top">
-                                                {formatDate(transaction.date)}
+                                                {formatDate(transaction.date, transaction.dateOnly)}
                                             </td>
                                             <td className="px-5 py-[14px] text-gray-700 whitespace-nowrap">
                                                 {transaction.invoiceNo}
@@ -293,7 +348,7 @@ const Revenuereport = () => {
                                             <td className="px-5 py-[14px] text-gray-700 whitespace-nowrap">
                                                 {transaction.SubCategory}
                                             </td>
-                                            <td className="px-5 py-[14px] text-gray-700 whitespace-nowrap text-right">1</td>
+                                            <td className="px-5 py-[14px] text-gray-700 whitespace-nowrap text-right">{transaction.notABill ? 0 : 1}</td>
                                             <td className="px-5 py-[14px] text-gray-700 whitespace-nowrap text-right">
                                                 {formatNumber(transaction.quantity)}
                                             </td>
