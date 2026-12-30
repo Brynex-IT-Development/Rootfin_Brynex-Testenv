@@ -16,7 +16,7 @@
 
 
 const baseUrl = {
-     baseUrl: 'http://localhost:7001/',
+     baseUrl: 'https://rootfin-brynex-testenv.onrender.com/',
 }
 export default baseUrl
 
