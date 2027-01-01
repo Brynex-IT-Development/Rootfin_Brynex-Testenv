@@ -285,8 +285,9 @@ export const getSalesByInvoice = async (req, res) => {
       });
     });
 
-    const avgInvoiceValue = processedInvoices.length > 0 ? totalSales / processedInvoices.length : 0;
-    const totalProfit = (totalSales - totalDiscount) - totalPurchaseCost;
+    const netSales = totalSales - totalDiscount;
+    const avgInvoiceValue = processedInvoices.length > 0 ? netSales / processedInvoices.length : 0;
+    const totalProfit = netSales - totalPurchaseCost;
 
     res.status(200).json({
       success: true,
@@ -295,12 +296,13 @@ export const getSalesByInvoice = async (req, res) => {
           dateFrom,
           dateTo,
           totalInvoices: processedInvoices.length,
-          totalSales,
+          totalSales: netSales,
+          grossSales: totalSales,
           totalItems,
           totalDiscount,
           totalPurchaseCost,
           totalProfit,
-          netSales: totalSales - totalDiscount,
+          netSales,
           avgInvoiceValue,
           returnedCount: rawInvoices.length - processedInvoices.length
         },

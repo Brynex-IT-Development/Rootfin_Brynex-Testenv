@@ -185,10 +185,14 @@ const SalesReport = () => {
   };
 
   // Totals for Sales by Invoice exclude returned invoices (itemCount === 0)
+  // and sum Net Amount (price after discounts)
   const withInvoiceSummary = (data) => {
     const allInvoices = data.invoices || [];
     const nonReturned = allInvoices.filter(inv => inv.itemCount > 0);
-    const totalSales = nonReturned.reduce((s, inv) => s + (inv.totalAmount || 0), 0);
+    const totalSales = nonReturned.reduce(
+      (s, inv) => s + (inv.netAmount ?? ((inv.totalAmount || 0) - (inv.discount || 0))),
+      0
+    );
     const totalItems = nonReturned.reduce((s, inv) => s + (inv.itemCount || 0), 0);
     return {
       ...data,
