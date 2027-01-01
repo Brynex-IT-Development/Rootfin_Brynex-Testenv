@@ -11,6 +11,9 @@ import { Helmet } from "react-helmet";
 import { FiDownload } from "react-icons/fi";
 import useSidebar from "../hooks/useSidebar";
 import LoadingScreen from "../components/LoadingScreen.jsx";
+import { withBankSide, withoutBankSide } from "../utils/cashToBank.js";
+import OtherBankLabel from "../components/OtherBankLabel.jsx";
+import { useStoreBanks } from "../utils/storeBanks.js";
 import { isFranchise } from "../data/storeGroups.js";
 
 const CheckboxOption = (props) => {
@@ -248,28 +251,28 @@ const resolveSubCategoryLabel = (rawSubCat, isReturn, tx = {}) => {
 };
 
 const AllLoation = [
-  { locName: "Z-Edapally1", locCode: "144" },
+  { locName: "Zorucci Edappally", locCode: "144" },
   { locName: "Warehouse", locCode: "858" },
-  { locName: "G-Edappally", locCode: "702" },
+  { locName: "Suitor Guy Edappally", locCode: "702" },
   { locName: "HEAD OFFICE01", locCode: "759" },
-  { locName: "SG-Trivandrum", locCode: "700" },
-  { locName: "Z- Edappal", locCode: "100" },
-  { locName: "Z.Perinthalmanna", locCode: "133" },
-  { locName: "Z.Kottakkal", locCode: "122" },
-  { locName: "G.Kottayam", locCode: "701" },
-  { locName: "G.Perumbavoor", locCode: "703" },
-  { locName: "G.Thrissur", locCode: "704" },
-  { locName: "G.Chavakkad", locCode: "706" },
-  { locName: "G.Calicut ", locCode: "712" },
-  { locName: "G.Vadakara", locCode: "708" },
-  { locName: "G.Edappal", locCode: "707" },
-  { locName: "G.Perinthalmanna", locCode: "709" },
-  { locName: "G.Kottakkal", locCode: "711" },
-  { locName: "G.Manjeri", locCode: "710" },
-  { locName: "G.Palakkad ", locCode: "705" },
-  { locName: "G.Kalpetta", locCode: "717" },
-  { locName: "G.Kannur", locCode: "716" },
-  { locName: "G.MG Road", locCode: "718" },
+  { locName: "Suitor Guy Trivandrum", locCode: "700" },
+  { locName: "Zorucci Edappal", locCode: "100" },
+  { locName: "Zorucci Perinthalmanna", locCode: "133" },
+  { locName: "Zorucci Kottakkal", locCode: "122" },
+  { locName: "Suitor Guy Kottayam", locCode: "701" },
+  { locName: "Suitor Guy Perumbavoor", locCode: "703" },
+  { locName: "Suitor Guy Thrissur", locCode: "704" },
+  { locName: "Suitor Guy Chavakkad", locCode: "706" },
+  { locName: "Suitor Guy Kozhikode", locCode: "712" },
+  { locName: "Suitor Guy Vatakara", locCode: "708" },
+  { locName: "Suitor Guy Edappal", locCode: "707" },
+  { locName: "Suitor Guy Perinthalmanna", locCode: "709" },
+  { locName: "Suitor Guy Kottakkal", locCode: "711" },
+  { locName: "Suitor Guy Manjeri", locCode: "710" },
+  { locName: "Suitor Guy Palakkad", locCode: "705" },
+  { locName: "Suitor Guy Kalpetta", locCode: "717" },
+  { locName: "Suitor Guy Kannur", locCode: "716" },
+  { locName: "Suitor Guy MG Road", locCode: "718" },
   { locName: "Dappr Squad", locCode: "555" },
   { locName: "WAREHOUSE", locCode: "103" }
 ];
@@ -287,6 +290,7 @@ const allStoresCsvHeaders = [
 const multiBranchCsvHeaders = headers;
 
 const Datewisedaybook = () => {
+  const storeBanks = useStoreBanks();
   const todayStr = new Date().toISOString().split('T')[0];
   const [fromDate, setFromDate] = useState(todayStr);
   const [toDate, setToDate] = useState(todayStr);
@@ -570,7 +574,7 @@ const Datewisedaybook = () => {
           _id: tx._id,
           hasAttachment: !!(tx.hasAttachment || tx.attachment?.filename || tx.attachment?.data || (typeof tx.attachment === "string" && tx.attachment)),
         };
-      });
+      }).map(withBankSide);
 
       const editedMapStore = new Map();
       overrideRowsStore.forEach(row => {
@@ -892,7 +896,7 @@ const Datewisedaybook = () => {
               _id: tx._id,
               hasAttachment: !!(tx.hasAttachment || tx.attachment?.filename || tx.attachment?.data || (typeof tx.attachment === "string" && tx.attachment)),
             };
-          });
+          }).map(withBankSide);
 
           const editedMapMulti = new Map();
           overrideRowsMulti.forEach(row => {
@@ -1147,7 +1151,7 @@ const Datewisedaybook = () => {
           _id: tx._id,
           hasAttachment: !!(tx.hasAttachment || tx.attachment?.filename || tx.attachment?.data || (typeof tx.attachment === "string" && tx.attachment)),
         };
-      });
+      }).map(withBankSide);
 
       let overrideRows = [];
       try {
@@ -1619,7 +1623,8 @@ const Datewisedaybook = () => {
   const [isSyncing, setIsSyncing] = useState(false);
   const [isFetching, setIsFetching] = useState(false);
 
-  const handleEditClick = async (transaction, index) => {
+  const handleEditClick = async (row, index) => {
+    const transaction = withoutBankSide(row);
     setIsSyncing(true);
 
     let resolvedId = transaction._id;
@@ -1833,7 +1838,7 @@ const Datewisedaybook = () => {
       }
       customAlert("Transaction updated.", "success");
 
-      const updatedRow = {
+      const updatedRow = withBankSide({
         ...editedTransaction,  // ✅ Preserve all original display fields (source, locCode, time, etc.)
         cash: adjCash,
         rbl: adjRbl,
@@ -1847,7 +1852,7 @@ const Datewisedaybook = () => {
         date,
         invoiceNo: invoiceNo || invoice,
         _id,
-      };
+      });
 
       // ✅ Match by _id only (Category check removed — type casing can differ between TWS and Mongo)
       setMongoTransactions(prev =>
@@ -2360,7 +2365,7 @@ const Datewisedaybook = () => {
                                 <td className="px-3 py-2 text-right text-gray-700 border-r border-gray-100 text-xs">{t.billValue ? Math.round(Number(t.billValue)).toLocaleString() : "-"}</td>
                                 <td className="px-3 py-2 text-right text-gray-700 border-r border-gray-100 text-xs">{t.cash ? Math.round(Number(t.cash)).toLocaleString() : "-"}</td>
                                 <td className="px-3 py-2 text-right text-gray-700 border-r border-gray-100 text-xs">{t.rbl ? Math.round(Number(t.rbl)).toLocaleString() : "-"}</td>
-                                <td className="px-3 py-2 text-right text-gray-700 border-r border-gray-100 text-xs">{t.bank ? Math.round(Number(t.bank)).toLocaleString() : "-"}</td>
+                                <td className="px-3 py-2 text-right text-gray-700 border-r border-gray-100 text-xs">{t.bank ? Math.round(Number(t.bank)).toLocaleString() : "-"}<OtherBankLabel entry={t} storeBanks={storeBanks} /></td>
                                 <td className="px-3 py-2 text-right text-gray-700 border-r border-gray-100 text-xs">{t.upi ? Math.round(Number(t.upi)).toLocaleString() : "-"}</td>
                                 <td className="px-3 py-2 text-gray-700 border-r border-gray-100 text-xs font-medium">{t.branch}</td>
                                 <td className="px-3 py-2 text-center border-r border-gray-100 text-xs">
@@ -2584,7 +2589,7 @@ const Datewisedaybook = () => {
                                 <td className="px-3 py-2 text-right text-gray-700 border-r border-gray-100 text-xs">{t.billValue ? Math.round(Number(t.billValue)).toLocaleString() : "-"}</td>
                                 <td className="px-3 py-2 text-right text-gray-700 border-r border-gray-100 text-xs">{renderPaymentCell("cash")}</td>
                                 <td className="px-3 py-2 text-right text-gray-700 border-r border-gray-100 text-xs">{renderPaymentCell("rbl")}</td>
-                                <td className="px-3 py-2 text-right text-gray-700 border-r border-gray-100 text-xs">{renderPaymentCell("bank")}</td>
+                                <td className="px-3 py-2 text-right text-gray-700 border-r border-gray-100 text-xs">{renderPaymentCell("bank")}{!isEditing && <OtherBankLabel entry={t} storeBanks={storeBanks} />}</td>
                                 <td className="px-3 py-2 text-right text-gray-700 border-r border-gray-100 text-xs">{renderPaymentCell("upi")}</td>
                                 <td className="px-3 py-2 text-center border-r border-gray-100 text-xs">
                                   <AttachmentDownloadCell t={t} />

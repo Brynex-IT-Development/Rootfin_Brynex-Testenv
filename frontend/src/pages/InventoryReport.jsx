@@ -104,29 +104,30 @@ const InventoryReport = () => {
     }
   }, [reportType]);
 
+  // label: shown; stockName: sent to the server, which finds the store's stock by this name
   const storeOptions = [
-    { value: "All Stores", label: "All Stores" },
-    { value: "858", label: "Warehouse" },
-    { value: "702", label: "G-Edappally" },
-    { value: "759", label: "HEAD OFFICE01" },
-    { value: "700", label: "SG-Trivandrum" },
-    { value: "701", label: "G.Kottayam" },
-    { value: "703", label: "G.Perumbavoor" },
-    { value: "704", label: "G.Thrissur" },
-    { value: "706", label: "G.Chavakkad" },
-    { value: "712", label: "G.Calicut" },
-    { value: "708", label: "G.Vadakara" },
-    { value: "707", label: "G.Edappal" },
-    { value: "709", label: "G.Perinthalmanna" },
-    { value: "711", label: "G.Kottakkal" },
-    { value: "710", label: "G.Manjeri" },
-    { value: "705", label: "G.Palakkad" },
-    { value: "717", label: "G.Kalpetta" },
-    { value: "716", label: "G.Kannur" },
-    { value: "718", label: "G.Mg Road" },
-    { value: "555", label: "Dappr Squad" },
-    { value: "101", label: "Production" },
-    { value: "102", label: "Office" }
+    { value: "All Stores", label: "All Stores", stockName: "All Stores" },
+    { value: "858", label: "Warehouse", stockName: "Warehouse" },
+    { value: "702", label: "Suitor Guy Edappally", stockName: "G-Edappally" },
+    { value: "759", label: "HEAD OFFICE01", stockName: "HEAD OFFICE01" },
+    { value: "700", label: "Suitor Guy Trivandrum", stockName: "SG-Trivandrum" },
+    { value: "701", label: "Suitor Guy Kottayam", stockName: "G.Kottayam" },
+    { value: "703", label: "Suitor Guy Perumbavoor", stockName: "G.Perumbavoor" },
+    { value: "704", label: "Suitor Guy Thrissur", stockName: "G.Thrissur" },
+    { value: "706", label: "Suitor Guy Chavakkad", stockName: "G.Chavakkad" },
+    { value: "712", label: "Suitor Guy Kozhikode", stockName: "G.Calicut" },
+    { value: "708", label: "Suitor Guy Vatakara", stockName: "G.Vadakara" },
+    { value: "707", label: "Suitor Guy Edappal", stockName: "G.Edappal" },
+    { value: "709", label: "Suitor Guy Perinthalmanna", stockName: "G.Perinthalmanna" },
+    { value: "711", label: "Suitor Guy Kottakkal", stockName: "G.Kottakkal" },
+    { value: "710", label: "Suitor Guy Manjeri", stockName: "G.Manjeri" },
+    { value: "705", label: "Suitor Guy Palakkad", stockName: "G.Palakkad" },
+    { value: "717", label: "Suitor Guy Kalpetta", stockName: "G.Kalpetta" },
+    { value: "716", label: "Suitor Guy Kannur", stockName: "G.Kannur" },
+    { value: "718", label: "Suitor Guy MG Road", stockName: "G.Mg Road" },
+    { value: "555", label: "Dappr Squad", stockName: "Dappr Squad" },
+    { value: "101", label: "Production", stockName: "Production" },
+    { value: "102", label: "Office", stockName: "Office" }
   ];
 
   const reportTypeOptions = [
@@ -154,8 +155,8 @@ const InventoryReport = () => {
     setLoading(true);
     try {
       const endpoint = `api/reports/inventory/${reportType}`;
-      const selectedStoreLabel = storeOptions.find(s => s.value === selectedStore)?.label;
-      const currentUserStoreLabel = storeOptions.find(s => s.value === currentUser?.locCode)?.label;
+      const selectedStoreLabel = storeOptions.find(s => s.value === selectedStore)?.stockName;
+      const currentUserStoreLabel = storeOptions.find(s => s.value === currentUser?.locCode)?.stockName;
       const warehouseParam = canChooseStore
         ? (selectedStoreLabel || selectedStore)
         : (currentUserStoreLabel || selectedStoreLabel || currentUser?.locCode || selectedStore);
@@ -170,7 +171,7 @@ const InventoryReport = () => {
       if (isClusterManager && clusterAllowedLocCodes.length > 0) {
         // Send store labels (not locCodes) so backend can normalize them to warehouse names
         const clusterStoreLabels = clusterAllowedLocCodes
-          .map(code => storeOptions.find(s => s.value === code)?.label)
+          .map(code => storeOptions.find(s => s.value === code)?.stockName)
           .filter(Boolean);
         if (clusterStoreLabels.length > 0) {
           params.append('allowedLocCodes', clusterStoreLabels.join(','));

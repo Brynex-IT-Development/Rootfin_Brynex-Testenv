@@ -1,3 +1,4 @@
+import { storeLabel } from "../data/storeNames.js";
 import { useState, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Plus } from "lucide-react";
@@ -68,15 +69,21 @@ const RentLedgers = () => {
     [ledgers]
   );
 
-  const filteredLedgers = useMemo(
-    () =>
-      ledgers.filter(
+  // The rows shown, oldest first, with a running balance: the balance of the row
+  // above + this row's debit (rent) - its credit (payment)
+  const filteredLedgers = useMemo(() => {
+    let balance = 0;
+    return ledgers
+      .filter(
         (r) =>
           (tenantFilter === "all" || r.tenantName === tenantFilter) &&
           (locationFilter === "all" || r.storeName === locationFilter)
-      ),
-    [ledgers, tenantFilter, locationFilter]
-  );
+      )
+      .map((r) => {
+        balance = Math.round((balance + (Number(r.debit) || 0) - (Number(r.credit) || 0)) * 100) / 100;
+        return { ...r, balance };
+      });
+  }, [ledgers, tenantFilter, locationFilter]);
 
   // Totals follow the filters; with no filter they match the server totals
   const filteredTotals = useMemo(() => {
@@ -212,7 +219,7 @@ const RentLedgers = () => {
               >
                 <option value="all">All Locations</option>
                 {locationOptions.map((name) => (
-                  <option key={name} value={name}>{name}</option>
+                  <option key={name} value={name}>{storeLabel(name)}</option>
                 ))}
               </select>
             </div>
@@ -290,7 +297,7 @@ const RentLedgers = () => {
                       </td>
                       <td
                         className="py-4 px-6 font-medium text-gray-800"
-                        title={`Building Rent paid: ${row.rentPaymentCount || 0} expense${row.rentPaymentCount === 1 ? "" : "s"} in Record Expense`}
+                        title={row.entryType === "payment" ? "Building Rent paid in Record Expense" : undefined}
                       >
                         {formatCurrency(row.credit)}
                       </td>

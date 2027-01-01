@@ -1,3 +1,4 @@
+import { storeLabel } from "../data/storeNames.js";
 import { useState, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Plus, Trash2 } from "lucide-react";
@@ -234,7 +235,7 @@ const VendorLedgers = () => {
               >
                 <option value="all">All Locations</option>
                 {locationOptions.map((name) => (
-                  <option key={name} value={name}>{name}</option>
+                  <option key={name} value={name}>{storeLabel(name)}</option>
                 ))}
               </select>
             </div>

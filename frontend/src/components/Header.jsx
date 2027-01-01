@@ -1,3 +1,4 @@
+import { storeNameByCode } from "../data/storeNames.js";
 import { IoPersonCircleOutline } from "react-icons/io5";
 
 import { useState, useEffect, useRef } from "react";
@@ -24,6 +25,10 @@ const formatLocationName = (name) => {
     
     return formatted;
 };
+
+// The store's name as shown. The name saved on the user stays the one in `fallbackLocations`,
+// because the stock pages find the user's stock by it.
+const shownStoreName = (locCode, name) => storeNameByCode(locCode) || formatLocationName(name);
 
 const Header = (prop) => {
     // Correct and complete store locations (primary source)
@@ -451,7 +456,7 @@ const Header = (prop) => {
                                     </span>
                                     <span className="text-sm font-medium text-gray-700" style={{ whiteSpace: 'nowrap' }}>
                                         {currentUser?.locCode 
-                                            ? formatLocationName(AllLoation.find(l => l.locCode === currentUser.locCode)?.locName || "Select Location") 
+                                            ? shownStoreName(currentUser.locCode, AllLoation.find(l => l.locCode === currentUser.locCode)?.locName || "Select Location") 
                                             : "-- Select Location --"}
                                     </span>
                                     <svg className={`w-4 h-4 text-gray-400 flex-shrink-0 transition-transform ${isDropdownOpen ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
@@ -462,7 +467,9 @@ const Header = (prop) => {
                                         {(isAdmin || isFinancialHead
                                             ? AllLoation
                                             : AllLoation.filter(item => (currentUser?.allowedLocCodes || []).includes(item.locCode))
-                                        ).map((item) => (
+                                        ).map((item) => ({ ...item, shownName: shownStoreName(item.locCode, item.locName) }))
+                                            .sort((a, b) => a.shownName.localeCompare(b.shownName))
+                                            .map((item) => (
                                             <button
                                                 key={item.locCode}
                                                 type="button"
@@ -472,7 +479,7 @@ const Header = (prop) => {
                                                 }}
                                                 className={`w-full text-left px-4 py-2.5 text-sm transition-colors hover:bg-gray-50 ${currentUser?.locCode === item.locCode ? 'bg-purple-50 text-purple-700 font-semibold' : 'text-gray-700'}`}
                                             >
-                                                {formatLocationName(item.locName)}
+                                                {item.shownName}
                                             </button>
                                         ))}
                                     </div>
@@ -482,7 +489,7 @@ const Header = (prop) => {
                             currentUser?.locCode && (
                                 <div className="flex items-center bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 shadow-sm text-sm font-medium text-gray-700">
                                     <span className="text-purple-500 mr-1.5">📍</span>
-                                    {formatLocationName(displayName)}
+                                    {shownStoreName(currentUser.locCode, displayName)}
                                 </div>
                             )
                         )

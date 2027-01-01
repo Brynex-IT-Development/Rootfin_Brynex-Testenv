@@ -128,6 +128,7 @@ export const CreatePayment = async (req, res) => {
       billNumber,
       investorId,       // Investors withdrawal / Distribution: investor from Investor Ledger
       investorName,
+      distributionMonth, // Investors Distribution: month it is for ("YYYY-MM")
       periodDate,       // Building Rent / Vendor: date it counts on in the ledger
       attachment        // 🔺 ADDED  (base-64 string from React)
     } = req.body;
@@ -149,6 +150,12 @@ export const CreatePayment = async (req, res) => {
     const isInvestorEntry = /^investors?\s+(withdrawals?|distributions?)$/i.test(categoryText);
     if (type === "Expense" && !attachment && !isBuildingRent && !isInvestorEntry) {
       return res.status(400).json({ message: "Attachment required for expense" });
+    }
+
+    const isInvestorDistribution = /^investors?\s+distributions?$/i.test(categoryText);
+    const distributionMonthText = isInvestorDistribution ? String(distributionMonth || "").trim() : "";
+    if (distributionMonthText && !/^\d{4}-(0[1-9]|1[0-2])$/.test(distributionMonthText)) {
+      return res.status(400).json({ message: "Distribution Date must be a month." });
     }
 
     /* ───────── decide if we need an invoice ───────── */
@@ -210,6 +217,7 @@ export const CreatePayment = async (req, res) => {
       billNumber: mongoose.isValidObjectId(billId) && billNumber ? String(billNumber).trim() : "",
       investorId: mongoose.isValidObjectId(investorId) ? investorId : null,
       investorName: investorName ? String(investorName).trim() : "",
+      distributionMonth: distributionMonthText,
       periodDate: parseLedgerDate(periodDate),
       attachment: attachmentObj                   // 🔺 ADDED
     });

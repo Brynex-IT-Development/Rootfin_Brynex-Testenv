@@ -161,6 +161,9 @@ const transactionSchema = new mongoose.Schema(
        Ledgers → Investor Ledger). Shows as a withdrawal / payment on its date. */
     investorId:   { type: mongoose.Schema.Types.ObjectId, ref: "Investor", default: null },
     investorName: { type: String, default: "" },
+    /* Investors Distribution only: the month ("YYYY-MM") this payment is for.
+       Shown in the Share Distribution ledger; balances still use `date`. */
+    distributionMonth: { type: String, default: "" },
 
     /* Building Rent / Vendor expenses: the date this payment counts on in the
        Rent / Vendor Ledger (e.g. October's rent paid in November). `date` stays

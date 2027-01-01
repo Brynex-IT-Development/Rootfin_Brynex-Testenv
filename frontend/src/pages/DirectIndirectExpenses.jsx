@@ -20,6 +20,7 @@ import { MdCurrencyRupee } from "react-icons/md";
 import { useSidebar } from "../hooks/useSidebar.js";
 import useVendors from "../hooks/useVendors.js";
 import { BANK_TRANSFER_MODES } from "../data/bankAccounts.js";
+import { useStoreBanks } from "../utils/storeBanks.js";
 import SearchableSelect from "../components/SearchableSelect.jsx";
 import BankAccountPicker from "../components/BankAccountPicker.jsx";
 import BankTransferForm from "../components/BankTransferForm.jsx";
@@ -87,28 +88,28 @@ const INDIRECT_EXPENSE_CATS = [
 ];
 
 const fallbackLocations = [
-  { locName: "Z-Edapally1", locCode: "144" },
+  { locName: "Zorucci Edappally", locCode: "144" },
   { locName: "Warehouse", locCode: "858" },
-  { locName: "G-Edappally", locCode: "702" },
+  { locName: "Suitor Guy Edappally", locCode: "702" },
   { locName: "HEAD OFFICE01", locCode: "759" },
-  { locName: "SG-Trivandrum", locCode: "700" },
-  { locName: "Z- Edappal", locCode: "100" },
-  { locName: "Z.Perinthalmanna", locCode: "133" },
-  { locName: "Z.Kottakkal", locCode: "122" },
-  { locName: "G.Kottayam", locCode: "701" },
-  { locName: "G.Perumbavoor", locCode: "703" },
-  { locName: "G.Thrissur", locCode: "704" },
-  { locName: "G.Chavakkad", locCode: "706" },
-  { locName: "G.Calicut ", locCode: "712" },
-  { locName: "G.Vadakara", locCode: "708" },
-  { locName: "G.Edappal", locCode: "707" },
-  { locName: "G.Perinthalmanna", locCode: "709" },
-  { locName: "G.Kottakkal", locCode: "711" },
-  { locName: "G.Manjeri", locCode: "710" },
-  { locName: "G.Palakkad ", locCode: "705" },
-  { locName: "G.Kalpetta", locCode: "717" },
-  { locName: "G.Kannur", locCode: "716" },
-  { locName: "G.Mg Road", locCode: "718" },
+  { locName: "Suitor Guy Trivandrum", locCode: "700" },
+  { locName: "Zorucci Edappal", locCode: "100" },
+  { locName: "Zorucci Perinthalmanna", locCode: "133" },
+  { locName: "Zorucci Kottakkal", locCode: "122" },
+  { locName: "Suitor Guy Kottayam", locCode: "701" },
+  { locName: "Suitor Guy Perumbavoor", locCode: "703" },
+  { locName: "Suitor Guy Thrissur", locCode: "704" },
+  { locName: "Suitor Guy Chavakkad", locCode: "706" },
+  { locName: "Suitor Guy Kozhikode", locCode: "712" },
+  { locName: "Suitor Guy Vatakara", locCode: "708" },
+  { locName: "Suitor Guy Edappal", locCode: "707" },
+  { locName: "Suitor Guy Perinthalmanna", locCode: "709" },
+  { locName: "Suitor Guy Kottakkal", locCode: "711" },
+  { locName: "Suitor Guy Manjeri", locCode: "710" },
+  { locName: "Suitor Guy Palakkad", locCode: "705" },
+  { locName: "Suitor Guy Kalpetta", locCode: "717" },
+  { locName: "Suitor Guy Kannur", locCode: "716" },
+  { locName: "Suitor Guy MG Road", locCode: "718" },
   { locName: "Dappr Squad", locCode: "555" },
   { locName: "Production", locCode: "101" },
   { locName: "Office", locCode: "102" },
@@ -118,7 +119,7 @@ const fallbackLocations = [
 // Vendor payments can only be booked to these three locations
 // (same codes as the Vendor Ledger form)
 const vendorLocations = [
-  { locName: "Warehouse", locCode: "103" },
+  { locName: "WAREHOUSE", locCode: "103" },
   { locName: "Production", locCode: "101" },
   { locName: "Office", locCode: "102" },
 ];
@@ -261,6 +262,9 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
     if (ledgerDate === expenseDate) setLedgerDate(value);
     setExpenseDate(value);
   };
+  // Distribution Date (Investors Distribution only): the month ("YYYY-MM") the
+  // payment is for. Shown in Investor Ledger → Share Distribution.
+  const [distributionMonth, setDistributionMonth] = useState(() => localToday().slice(0, 7));
   const expenseDateLabel = expenseDate
     ? new Date(`${expenseDate}T00:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
     : "";
@@ -538,6 +542,19 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
   }, [isBuildingRent]);
 
   const currentBranch = canSelectStore ? branch : (currentusers.locCode || "759");
+
+  // The branch's own bank is picked automatically (as in Branch Expense → Cash to
+  // Bank); it can still be changed. Changing the branch picks the new branch's bank.
+  const storeBanks = useStoreBanks();
+  const branchBank = storeBanks?.[String(currentBranch ?? "").trim()] || "";
+  // Branch the user picked a bank for by hand, so banks that load late don't replace it
+  const bankPickedFor = useRef(null);
+  useEffect(() => {
+    if (!storeBanks || bankPickedFor.current === currentBranch) return;
+    bankPickedFor.current = null;
+    setBankAccount(branchBank);
+    if (!branchBank) setTransferMode("");
+  }, [storeBanks, currentBranch, branchBank]);
   const branchTenants = currentBranch
     ? tenants.filter((t) => String(t.locCode) === String(currentBranch))
     : tenants;
@@ -715,6 +732,11 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
       return;
     }
 
+    if (isInvestorDistribution && !/^\d{4}-(0[1-9]|1[0-2])$/.test(distributionMonth)) {
+      setStatusMessage({ type: "error", text: "Please select the Distribution Date (month)." });
+      return;
+    }
+
     if (!amount || parseFloat(amount) <= 0) {
       setStatusMessage({ type: "error", text: "Please enter a valid Amount." });
       return;
@@ -765,6 +787,7 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
       billNumber: isVendor && selectedBill ? selectedBill.billNumber : undefined,
       investorId: isInvestorEntry && selectedInvestor ? selectedInvestor._id : undefined,
       investorName: isInvestorEntry && selectedInvestor ? selectedInvestor.name : undefined,
+      distributionMonth: isInvestorDistribution ? distributionMonth : undefined,
       periodDate: needsLedgerDate ? ledgerDate : undefined,
       locCode: targetBranch,
       isAdminLevel: canSelectStore,
@@ -809,6 +832,7 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
     setInvestorId("");
     setLedgerDate(localToday());
     setExpenseDate(localToday());
+    setDistributionMonth(localToday().slice(0, 7));
     if (canSelectStore) setBranch("");
     setAmount("");
     setRemarks("");
@@ -1194,6 +1218,31 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
               </p>
             </div>
 
+            {/* Distribution Date (Investors Distribution only) */}
+            {isInvestorDistribution && (
+              <div>
+                <label
+                  htmlFor="distribution-month"
+                  className="block text-xs font-semibold text-gray-700 tracking-wide mb-2 uppercase"
+                >
+                  Distribution Date <span className="text-red-500 font-bold">*</span>
+                </label>
+                <div className="relative w-full h-12 flex items-center rounded-xl border border-gray-200 bg-white px-3.5 transition-all duration-200 focus-within:border-[#9B48D7] focus-within:ring-4 focus-within:ring-purple-500/10 hover:border-gray-300">
+                  <CalendarDays size={16} className="text-gray-400 shrink-0 select-none mr-2" />
+                  <input
+                    id="distribution-month"
+                    type="month"
+                    value={distributionMonth}
+                    onChange={(e) => setDistributionMonth(e.target.value)}
+                    className="w-full h-full bg-transparent text-sm font-semibold text-gray-900 focus:outline-none cursor-pointer"
+                  />
+                </div>
+                <p className="mt-1.5 text-[11px] text-gray-400">
+                  The month this distribution is for. It shows in Investor Ledger → Share Distribution.
+                </p>
+              </div>
+            )}
+
             {/* Ledger Date (Building Rent / Vendor only) */}
             {needsLedgerDate && (
               <div>
@@ -1286,7 +1335,7 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
                 </label>
                 <BankAccountPicker
                   value={bankAccount}
-                  onChange={(val) => { setBankAccount(val); if (!val) setTransferMode(""); }}
+                  onChange={(val) => { bankPickedFor.current = currentBranch; setBankAccount(val); if (!val) setTransferMode(""); }}
                   canAdd={canManageCategories}
                   createdBy={currentusers.name || currentusers.username || (isSuperAdmin ? "SuperAdmin" : "FinancialHead")}
                 />

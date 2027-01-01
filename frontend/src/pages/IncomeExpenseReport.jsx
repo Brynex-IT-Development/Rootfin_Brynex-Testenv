@@ -1,3 +1,4 @@
+import { bankAccountLabel } from "../data/bankAccounts.js";
 import React, { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { Helmet } from "react-helmet";
 import { RefreshCw, ChevronDown, ChevronRight, Filter, TrendingUp, TrendingDown, ArrowUpDown, ShieldCheck, ShieldAlert, Landmark, FileSpreadsheet, FileText } from "lucide-react";
@@ -6,14 +7,23 @@ import Headers from "../components/Header.jsx";
 import baseUrl from "../api/api";
 import useSidebar from "../hooks/useSidebar";
 import { ALL_WITH_DEPARTMENTS_LABEL } from "../data/storeGroups.js";
-import { openingDateFor } from "../utils/openingBalance.js";
-import { fetchManualBankOpening, manualBankStores, loadBankOpening, applyBankOpening } from "../utils/bankOpening.js";
+import { fetchOpeningBalances, openingDateFor } from "../utils/openingBalance.js";
+import { groupOpeningByBank, bankStoresText, BANKS_WITHOUT_LOGIN, leaveOutOtherBank, leaveOutOtherBankOpening } from "../utils/storeBanks.js";
+import OtherBankLabel from "../components/OtherBankLabel.jsx";
+import { countSharedBalanceOnce } from "../utils/bankOpening.js";
 import { loadReportRows } from "../utils/incomeExpenseRows.js";
+import { withBankSide } from "../utils/cashToBank.js";
 
 const TWS_BASE = "https://rentalapi.rootments.live/api/GetBooking";
 
 const fmt = (n) =>
   new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 2 }).format(n || 0);
+
+// Amounts in the income / expense sections are shown without a sign. Cash <-> Bank transfers
+// also move money the other way (Cash to Bank adds to the bank), so that direction gets one.
+const fmtIncome = (n) => (n < 0 ? `-${fmt(Math.abs(n))}` : fmt(n));
+const fmtExpense = (n) => (n > 0 ? `+${fmt(n)}` : fmt(Math.abs(n)));
+const fmtSigned = (n) => `${n > 0 ? "+" : n < 0 ? "-" : ""}${fmt(Math.abs(n))}`;
 
 const today = () => new Date().toISOString().slice(0, 10);
 const firstOfMonth = () => {
@@ -30,31 +40,31 @@ const filterButtonClass =
 
 const STORE_LIST = [
   { locName: "Dappr Squad", locCode: "555" },
-  { locName: "G-Edappal", locCode: "707" },
-  { locName: "G-Edappally", locCode: "702" },
-  { locName: "G-Kalpetta", locCode: "717" },
-  { locName: "G-Kannur", locCode: "716" },
-  { locName: "G-Kottakkal", locCode: "711" },
-  { locName: "G-Kottayam", locCode: "701" },
-  { locName: "G-Manjeri", locCode: "710" },
-  { locName: "G-Mg Road", locCode: "718" },
-  { locName: "G-Palakkad", locCode: "705" },
-  { locName: "G-Perinthalmanna", locCode: "709" },
-  { locName: "G-Perumbavoor", locCode: "703" },
-  { locName: "G-Thrissur", locCode: "704" },
-  { locName: "G-Vadakara", locCode: "708" },
-  { locName: "G-Chavakkad", locCode: "706" },
-  { locName: "G-Calicut", locCode: "712" },
+  { locName: "Suitor Guy Edappal", locCode: "707" },
+  { locName: "Suitor Guy Edappally", locCode: "702" },
+  { locName: "Suitor Guy Kalpetta", locCode: "717" },
+  { locName: "Suitor Guy Kannur", locCode: "716" },
+  { locName: "Suitor Guy Kottakkal", locCode: "711" },
+  { locName: "Suitor Guy Kottayam", locCode: "701" },
+  { locName: "Suitor Guy Manjeri", locCode: "710" },
+  { locName: "Suitor Guy MG Road", locCode: "718" },
+  { locName: "Suitor Guy Palakkad", locCode: "705" },
+  { locName: "Suitor Guy Perinthalmanna", locCode: "709" },
+  { locName: "Suitor Guy Perumbavoor", locCode: "703" },
+  { locName: "Suitor Guy Thrissur", locCode: "704" },
+  { locName: "Suitor Guy Vatakara", locCode: "708" },
+  { locName: "Suitor Guy Chavakkad", locCode: "706" },
+  { locName: "Suitor Guy Kozhikode", locCode: "712" },
   { locName: "HEAD OFFICE01", locCode: "759" },
   { locName: "Office", locCode: "102" },
   { locName: "Production", locCode: "101" },
-  { locName: "SG-Trivandrum", locCode: "700" },
+  { locName: "Suitor Guy Trivandrum", locCode: "700" },
   { locName: "Warehouse", locCode: "858" },
   { locName: "WAREHOUSE", locCode: "103" },
-  { locName: "Z-Edappal", locCode: "100" },
-  { locName: "Z-Edapally", locCode: "144" },
-  { locName: "Z-Kottakkal", locCode: "122" },
-  { locName: "Z-Perinthalmanna", locCode: "133" },
+  { locName: "Zorucci Edappal", locCode: "100" },
+  { locName: "Zorucci Edappally", locCode: "144" },
+  { locName: "Zorucci Kottakkal", locCode: "122" },
+  { locName: "Zorucci Perinthalmanna", locCode: "133" },
 ];
 
 // Maps raw DB category values → human-readable display labels
@@ -227,11 +237,13 @@ export default function IncomeExpenseReport() {
   const [returnableIncomeRows, setReturnableIncomeRows] = useState([]);
   const [expenseRows, setExpenseRows] = useState([]);
   const [holdedSecurityRefundRows, setHoldedSecurityRefundRows] = useState([]);
-  const [cashToBankRows, setCashToBankRows] = useState([]);
-  const [bankToCashRows, setBankToCashRows] = useState([]);
+  const [allCashToBankRows, setCashToBankRows] = useState([]);
+  const [allBankToCashRows, setBankToCashRows] = useState([]);
   // Opening balance per fetched store for the day before From Date:
   // { locCode, cash, rbl, bank, upi, found }, all read the way Day Book does
-  const [openingBalances, setOpeningBalances] = useState([]);
+  const [allOpeningBalances, setOpeningBalances] = useState([]);
+  // The report on screen is for one store only
+  const [isSingleStore, setIsSingleStore] = useState(false);
   const [openingDate, setOpeningDate] = useState("");
   // Start date of the manual bank balance the opening Bank + UPI is built on ("" = none)
   const [bankStartDate, setBankStartDate] = useState("");
@@ -269,7 +281,7 @@ export default function IncomeExpenseReport() {
             extraStoresMap.set(lc, { locName: name, locCode: lc });
           }
         });
-        setStoreBanks(bankMap);
+        setStoreBanks({ ...BANKS_WITHOUT_LOGIN, ...bankMap });
         setStoreTypes(typeMap);
         setDynamicStores(Array.from(extraStoresMap.values()));
       })
@@ -393,14 +405,6 @@ export default function IncomeExpenseReport() {
     try {
       const API = baseUrl?.baseUrl?.replace(/\/$/, "") || "http://localhost:7000";
 
-      const safeFetch = async (url) => {
-        try {
-          const res = await fetch(url);
-          if (!res.ok) { console.warn(`TWS fetch failed (${res.status}): ${url}`); return {}; }
-          return await res.json();
-        } catch (e) { console.warn("TWS fetch error:", url, e.message); return {}; }
-      };
-
       // Store users: their own store. Others: the ticked stores, or all of them.
       const locCodesToFetch = !canSelectStore
         ? (user.locCode ? [String(user.locCode)] : [])
@@ -411,122 +415,44 @@ export default function IncomeExpenseReport() {
       // store and department. Cluster managers always query their own stores.
       const queryAllMongo = canSelectStore && selectedStores.length === 0 && !isClusterManager;
 
-      const fetchJson = (url) =>
-        fetch(url).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
-
-      // Card / UPI that came in at one store on one day: that day's Bank and
-      // UPI totals in Day Book (Datewisedaybook), worked out the same way.
-      // Every booking, rent-out, return and cancel (with edits made in Day Book
-      // applied) plus the store's own entries (not admin ones), returns and
-      // refunds counted as money going out.
-      const dayBookBankUpi = async (lc, day) => {
-        const isStore = !DEPT_LOC_CODES.includes(lc);
-        const tws = (list) => isStore
-          ? safeFetch(`${TWS_BASE}/${list}?LocCode=${lc}&DateFrom=${day}&DateTo=${day}`)
-          : Promise.resolve({});
-        const [booking, rentout, returned, deleted, mongo, edited] = await Promise.all([
-          tws("GetBookingList"),
-          tws("GetRentoutList"),
-          tws("GetReturnList"),
-          tws("GetDeleteList"),
-          fetchJson(`${API}/user/Getpayment?LocCode=${lc}&DateFrom=${day}&DateTo=${day}`),
-          fetchJson(`${API}/api/tws/getEditedTransactions?fromDate=${day}&toDate=${day}&locCode=${lc}`),
-        ]);
-        const list = (json) => json?.dataSet?.data || [];
-        // A return or cancel paid back through Razorpay has no bank / UPI part
-        const refund = (item, bankField, upiField) => {
-          const viaRbl = Number(item.rblRazorPay || 0) !== 0;
-          return {
-            bank: viaRbl ? 0 : -Math.abs(Number(item[bankField] || 0)),
-            upi: viaRbl ? 0 : -Math.abs(Number(item[upiField] || 0)),
-          };
-        };
-        const twsRows = [
-          ...list(booking).map((i) => ({ invoiceNo: i.invoiceNo, type: "booking", bank: Number(i.bookingBankAmount || 0), upi: Number(i.bookingUPIAmount || 0) })),
-          ...list(rentout).map((i) => ({ invoiceNo: i.invoiceNo, type: "rentout", bank: Number(i.rentoutBankAmount || 0), upi: Number(i.rentoutUPIAmount || 0) })),
-          ...list(returned).map((i) => ({ invoiceNo: i.invoiceNo, type: "return", ...refund(i, "returnBankAmount", "returnUPIAmount") })),
-          ...list(deleted).map((i) => ({ invoiceNo: i.invoiceNo, type: "cancel", ...refund(i, "deleteBankAmount", "deleteUPIAmount") })),
-        ];
-        // Edited amounts replace the TWS ones (matched on invoice + type)
-        const edits = new Map();
-        (edited?.data || []).forEach((row) => {
-          const key = `${String(row.invoiceNo || row.invoice).trim()}-${(row.type || row.Category || "").toLowerCase()}`;
-          edits.set(key, { _id: row._id, bank: Number(row.bank || 0), upi: Number(row.upi || 0) });
-        });
-        const finalTws = twsRows.map((t) => edits.get(`${String(t.invoiceNo).trim()}-${t.type}`) || t);
-        const mongoTxns = Array.isArray(mongo) ? mongo : (mongo?.data || []);
-        const mongoRows = mongoTxns.filter((tx) => !tx.isAdminLevel).map((tx) => {
-          const inv = (tx.invoiceNo || "").toUpperCase();
-          const isReturn = (tx.type || "").toLowerCase() === "return"
-            || (tx.subCategory || "").toLowerCase().includes("return")
-            || (tx.category || "").toLowerCase().includes("return")
-            || inv.startsWith("RTN-") || inv.startsWith("RET-");
-          const bank = Number(tx.bank || 0);
-          const upi = Number(tx.upi || 0);
-          return { _id: tx._id, bank: isReturn ? -Math.abs(bank) : bank, upi: isReturn ? -Math.abs(upi) : upi };
-        });
-        // Same entry twice (same _id) counts once, as in Day Book
-        const rows = Array.from(
-          new Map([...finalTws, ...mongoRows].map((r, i) => [r._id ? String(r._id) : `row-${i}`, r])).values()
-        );
-        const add = (v) => (isNaN(+v) ? 0 : +v);
-        return rows.reduce((s, r) => ({ bank: s.bank + add(r.bank), upi: s.upi + add(r.upi) }), { bank: 0, upi: 0 });
-      };
-
       // Opening balance per store for the day before From Date, as Day Book
       // reads it: Cash / Razorpay = that day's saved closing (cash, falling back
       // to Closecash, plus RBL; none saved = 0); Card / UPI = the bank and UPI
-      // that came in that day (above). Runs alongside the other requests.
+      // that came in that day. Runs alongside the other requests.
       // For stores with a manual bank balance, Card / UPI is that balance plus
-      // everything since its start date instead (see loadBankOpening below).
+      // everything since its start date instead (see openingBalance.js).
       const openingDay = openingDateFor(fromDate);
-      const manualBank = await fetchManualBankOpening(API, fromDate);
-      const manualStores = new Set(manualBankStores(manualBank, locCodesToFetch));
-      const openingPromise = Promise.all(
-        locCodesToFetch.map(async (lc) => {
-          const [saved, { bank, upi }] = await Promise.all([
-            fetchJson(`${API}/user/getsaveCashBank?locCode=${lc}&date=${openingDay}`),
-            manualStores.has(lc) ? { bank: 0, upi: 0 } : dayBookBankUpi(lc, openingDay).catch((err) => {
-              console.warn(`Opening Card / UPI: could not load ${lc} for ${openingDay}:`, err);
-              return { bank: 0, upi: 0 };
-            }),
-          ]);
-          return {
-            locCode: lc,
-            cash: Number(saved?.data?.cash ?? saved?.data?.Closecash ?? 0) || 0,
-            rbl: Number(saved?.data?.rbl ?? 0) || 0,
-            bank,
-            upi,
-            found: !!saved?.data,
-          };
-        })
-      );
-
-      // Fetches and sorts the transactions of `from`..`to` for the stores above
-      // into the report's sections (also used to carry the bank balance forward).
-      const loadRows = (from, to, stores) => loadReportRows({
-        apiUrl: API,
-        from,
-        to,
-        locCodes: stores || locCodesToFetch,
-        queryAllMongo: queryAllMongo && !stores,
-        includeAdminExpenses: userCanSeeAdminExpenses,
-      });
-
-      const [main, bankOpening] = await Promise.all([
-        loadRows(fromDate, toDate),
-        manualStores.size > 0 ? loadBankOpening({ manualBank, fromDate, openingDay, locCodes: locCodesToFetch, loadRows }) : null,
+      const [main, opening] = await Promise.all([
+        // The transactions of the dates for the stores above, sorted into the report's sections
+        loadReportRows({
+          apiUrl: API,
+          from: fromDate,
+          to: toDate,
+          locCodes: locCodesToFetch,
+          queryAllMongo,
+          includeAdminExpenses: userCanSeeAdminExpenses,
+        }),
+        fetchOpeningBalances({
+          apiUrl: API,
+          twsBaseUrl: TWS_BASE,
+          locCodes: locCodesToFetch,
+          departmentCodes: DEPT_LOC_CODES,
+          fromDate,
+          includeAdminExpenses: userCanSeeAdminExpenses,
+        }),
       ]);
 
       setIncomeRows(main.income);
       setReturnableIncomeRows(main.returnable);
       setExpenseRows(main.expense);
       setHoldedSecurityRefundRows(main.holded);
-      setCashToBankRows(main.cashToBank);
-      setBankToCashRows(main.bankToCash);
-      const opening = await openingPromise;
-      setOpeningBalances(bankOpening ? applyBankOpening(opening, bankOpening) : opening);
-      setBankStartDate(manualStores.size > 0 ? manualBank.startDate : "");
+      // Saved on the cash side only: add the bank side. The opening balance (bankOpening.js)
+      // works its bank side out by itself from the saved rows.
+      setCashToBankRows(main.cashToBank.map(withBankSide));
+      setBankToCashRows(main.bankToCash.map(withBankSide));
+      setOpeningBalances(opening);
+      setIsSingleStore(locCodesToFetch.length === 1);
+      setBankStartDate(opening.find((o) => o.manualBank)?.bankStartDate || "");
       setOpeningDate(openingDay);
     } catch (e) {
       console.error(e);
@@ -534,6 +460,19 @@ export default function IncomeExpenseReport() {
       setLoading(false);
     }
   }, [fromDate, toDate, selectedStores, allStoresList]);
+
+  // One store: Cash to Bank / Bank to Cash on a bank that isn't the store's own is shown but
+  // not added to its bank totals or opening balance. Several / all stores: everything counts,
+  // and a bank balance the stores share is added once.
+  const [cashToBankRows, bankToCashRows, openingBalances] = useMemo(() => {
+    if (!isSingleStore) return [allCashToBankRows, allBankToCashRows, countSharedBalanceOnce(allOpeningBalances)];
+    const ownBankOnly = (row) => leaveOutOtherBank(row, storeBanks);
+    return [
+      allCashToBankRows.map(ownBankOnly),
+      allBankToCashRows.map(ownBankOnly),
+      allOpeningBalances.map(leaveOutOtherBankOpening),
+    ];
+  }, [isSingleStore, allCashToBankRows, allBankToCashRows, allOpeningBalances, storeBanks]);
 
   // Group: category -> subCategory -> { transactions, totals }
   const buildGrouped = (rows) => {
@@ -707,21 +646,8 @@ export default function IncomeExpenseReport() {
   // Opening "Cash" lines: each store's cash, largest first
   const openingCashByStore = [...openingBalances].sort((a, b) => b.cash - a.cash);
 
-  // Opening "Bank" lines: the stores' Bank + UPI grouped by the bank given to each
-  // store (names matched ignoring case / spaces); stores with no bank set go last
-  const NO_BANK_LABEL = "No bank set";
-  const openingByBank = Object.values(
-    openingBalances.reduce((acc, o) => {
-      const name = (storeBanks[o.locCode] || "").trim().replace(/\s+/g, " ");
-      const key = name.toLowerCase();
-      if (!acc[key]) acc[key] = { key, name: name || NO_BANK_LABEL, stores: [], amount: 0 };
-      acc[key].stores.push(o);
-      acc[key].amount += bankUpi(o);
-      return acc;
-    }, {})
-  )
-    .map((g) => ({ ...g, stores: g.stores.sort((a, b) => bankUpi(b) - bankUpi(a)) }))
-    .sort((a, b) => (a.key === "") - (b.key === "") || b.amount - a.amount);
+  // Opening "Bank" lines: the stores' Bank + UPI grouped by bank
+  const openingByBank = groupOpeningByBank(openingBalances, storeBanks);
   const openingDateLabel = openingDate
     ? new Date(`${openingDate}T00:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
     : "";
@@ -1058,6 +984,8 @@ export default function IncomeExpenseReport() {
     const tCash = t.cash || 0;
     const tTotal = tCash + (t.rbl || 0) + (t.bank || 0) + (t.upi || 0);
 
+    const fmtAmount = (v) => (t.bankSideAdded ? fmtSigned(v) : fmt(Math.abs(v)));
+
     return (
       <tr key={`${keyPrefix}-tx-${i}`} className="bg-white hover:bg-slate-50/60 border-b border-slate-50 text-xs">
         <td className="px-4 py-2.5 text-gray-500 pl-12 whitespace-nowrap italic">{dateStr}</td>
@@ -1074,22 +1002,36 @@ export default function IncomeExpenseReport() {
           </td>
         )}
         <td className="px-4 py-2.5 text-right text-gray-600 font-mono italic">
-          {t.rbl ? fmt(Math.abs(t.rbl)) : "-"}
+          {t.rbl ? fmtAmount(t.rbl) : "-"}
         </td>
         <td className="px-4 py-2.5 text-right text-gray-600 font-mono italic">
-          {tCash !== 0 ? fmt(Math.abs(tCash)) : "-"}
+          {tCash !== 0 ? fmtAmount(tCash) : "-"}
         </td>
         <td className="px-4 py-2.5 text-right text-gray-600 font-mono italic">
-          {t.bank ? fmt(Math.abs(t.bank)) : "-"}
+          {t.bank ? fmtAmount(t.bank) : "-"}
         </td>
         <td className="px-4 py-2.5 text-right text-gray-600 font-mono italic">
-          {t.upi ? fmt(Math.abs(t.upi)) : "-"}
+          {t.upi ? fmtAmount(t.upi) : "-"}
         </td>
         <td className="px-4 py-2.5 text-right text-gray-600 font-mono italic">
-          {bankUpi(t) ? fmt(Math.abs(bankUpi(t))) : "-"}
+          {t.otherBankAmount ? (
+            <div
+              className="text-gray-400"
+              title="Went to / came from a bank that isn't this store's own, so it isn't added to this store's totals. It is added when several or all stores are selected."
+            >
+              {fmtSigned(t.otherBankAmount)}
+              <OtherBankLabel entry={{ ...t, bank: t.otherBankAmount }} storeBanks={storeBanks} />
+              <div className="text-[10px] not-italic whitespace-nowrap">not added</div>
+            </div>
+          ) : (
+            <>
+              {bankUpi(t) ? fmtAmount(bankUpi(t)) : "-"}
+              <OtherBankLabel entry={t} storeBanks={storeBanks} />
+            </>
+          )}
         </td>
         <td className="px-4 py-2.5 text-right text-gray-800 font-mono font-bold italic">
-          {fmt(Math.abs(tTotal))}
+          {t.otherBankAmount ? fmtSigned(tTotal) : fmt(Math.abs(tTotal))}
         </td>
       </tr>
     );
@@ -1136,7 +1078,8 @@ export default function IncomeExpenseReport() {
       const catTotal = g.cash + g.rbl + g.bank + g.upi;
       const catKey = `${typeLabel}-${cat}`;
       const isCatExp = !!expanded[catKey];
-      const signStr = (v) => v !== 0 ? fmt(Math.abs(v)) : "-";
+      const isTransfer = typeLabel === "CASH_BANK" || typeLabel === "BANK_CASH";
+      const signStr = (v) => v !== 0 ? (isTransfer ? fmtSigned(v) : fmt(Math.abs(v))) : "-";
 
       const isIncomeGroup = typeLabel === "INCOME" || typeLabel === "RETURNABLE" || typeLabel === "BANK_CASH";
       const isExpenseGroup = typeLabel === "EXPENSE" || typeLabel === "HOLDED_SEC" || typeLabel === "CASH_BANK";
@@ -1304,7 +1247,9 @@ export default function IncomeExpenseReport() {
     Object.keys(expenseGrouped).length > 0 ||
     Object.keys(holdedSecRefundGrouped).length > 0 ||
     Object.keys(cashToBankGrouped).length > 0 ||
-    Object.keys(bankToCashGrouped).length > 0
+    Object.keys(bankToCashGrouped).length > 0 ||
+    // A day without entries (e.g. tomorrow) still has an opening balance to show
+    (filterCategories.length === 0 && openingBalances.length > 0)
   );
 
   return (
@@ -1918,18 +1863,23 @@ export default function IncomeExpenseReport() {
                             key: `opening-bank-${g.key || "-"}`,
                             depth: 1,
                             label: g.name,
-                            note: many ? `(${g.stores.length} stores)` : `(${getBranchName(g.stores[0].locCode)})`,
+                            note: many
+                              ? `(${bankStoresText(g)})`
+                              : `(${getBranchName(g.stores[0].locCode)}${g.stores[0].otherBank ? `: ${bankAccountLabel(g.stores[0].otherBank)}` : ""}${g.stores[0].sharedWith ? `: shared balance, already added in ${getBranchName(g.stores[0].sharedWith)}` : ""})`,
                             bu: g.amount,
                             onClick: many ? () => toggleExpand(gKey) : undefined,
                             open: gOpen,
                             title: many ? `${gOpen ? "Click to hide" : "Click to see"} the stores on ${g.name}` : undefined,
                           }));
                           if (gOpen) {
-                            g.stores.forEach((o) => rows.push(line({
-                              key: `opening-bank-${g.key || "-"}-${o.locCode}`,
+                            g.stores.forEach((o, i) => rows.push(line({
+                              key: `opening-bank-${g.key || "-"}-${o.locCode}-${i}`,
                               depth: 2,
                               label: getBranchName(o.locCode),
-                              bu: bankUpi(o),
+                              note: o.otherBank
+                                ? `(${bankAccountLabel(o.otherBank)})`
+                                : o.sharedWith ? `(shared balance, already added in ${getBranchName(o.sharedWith)})` : "",
+                              bu: o.amount,
                             })));
                           }
                         });
@@ -2010,24 +1960,24 @@ export default function IncomeExpenseReport() {
                       <td colSpan={showBranch ? 5 : 4} className="px-4 py-3 text-right text-sm font-bold text-white">
                         TOTAL
                       </td>
-                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{retAndBankCashTotals.rbl !== 0 ? fmt(Math.abs(retAndBankCashTotals.rbl)) : "-"}</td>
-                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{retAndBankCashTotals.cash !== 0 ? fmt(Math.abs(retAndBankCashTotals.cash)) : "-"}</td>
-                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{retAndBankCashTotals.bank !== 0 ? fmt(Math.abs(retAndBankCashTotals.bank)) : "-"}</td>
-                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{retAndBankCashTotals.upi !== 0 ? fmt(Math.abs(retAndBankCashTotals.upi)) : "-"}</td>
-                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{bankUpi(retAndBankCashTotals) !== 0 ? fmt(Math.abs(bankUpi(retAndBankCashTotals))) : "-"}</td>
-                      <td className="px-4 py-3 text-right text-sm font-bold text-white font-mono">{fmt(Math.abs(retAndBankCashTotal))}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{retAndBankCashTotals.rbl !== 0 ? fmtIncome(retAndBankCashTotals.rbl) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{retAndBankCashTotals.cash !== 0 ? fmtIncome(retAndBankCashTotals.cash) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{retAndBankCashTotals.bank !== 0 ? fmtIncome(retAndBankCashTotals.bank) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{retAndBankCashTotals.upi !== 0 ? fmtIncome(retAndBankCashTotals.upi) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{bankUpi(retAndBankCashTotals) !== 0 ? fmtIncome(bankUpi(retAndBankCashTotals)) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-sm font-bold text-white font-mono">{fmtIncome(retAndBankCashTotal)}</td>
                       <td className="px-4 py-3"></td>
                     </tr>
                     <tr className="bg-[#1c1c1c] border-t border-[#333]">
                       <td colSpan={showBranch ? 5 : 4} className="px-4 py-3 text-right text-sm font-bold text-white">
                         TOTAL INCOME
                       </td>
-                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{grandTotalIncomeTotals.rbl !== 0 ? fmt(Math.abs(grandTotalIncomeTotals.rbl)) : "-"}</td>
-                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{grandTotalIncomeTotals.cash !== 0 ? fmt(Math.abs(grandTotalIncomeTotals.cash)) : "-"}</td>
-                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{grandTotalIncomeTotals.bank !== 0 ? fmt(Math.abs(grandTotalIncomeTotals.bank)) : "-"}</td>
-                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{grandTotalIncomeTotals.upi !== 0 ? fmt(Math.abs(grandTotalIncomeTotals.upi)) : "-"}</td>
-                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{grandTotalIncomeTotals.bankUpi !== 0 ? fmt(Math.abs(grandTotalIncomeTotals.bankUpi)) : "-"}</td>
-                      <td className="px-4 py-3 text-right text-sm font-bold text-white font-mono">{fmt(Math.abs(grandTotalIncome))}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{grandTotalIncomeTotals.rbl !== 0 ? fmtIncome(grandTotalIncomeTotals.rbl) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{grandTotalIncomeTotals.cash !== 0 ? fmtIncome(grandTotalIncomeTotals.cash) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{grandTotalIncomeTotals.bank !== 0 ? fmtIncome(grandTotalIncomeTotals.bank) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{grandTotalIncomeTotals.upi !== 0 ? fmtIncome(grandTotalIncomeTotals.upi) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{grandTotalIncomeTotals.bankUpi !== 0 ? fmtIncome(grandTotalIncomeTotals.bankUpi) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-sm font-bold text-white font-mono">{fmtIncome(grandTotalIncome)}</td>
                       <td className="px-4 py-3"></td>
                     </tr>
                   </tbody>
@@ -2078,24 +2028,24 @@ export default function IncomeExpenseReport() {
                       <td colSpan={showBranch ? 5 : 4} className="px-4 py-3 text-right text-sm font-bold text-white">
                         TOTAL
                       </td>
-                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{holdedAndCashBankTotals.rbl !== 0 ? fmt(Math.abs(holdedAndCashBankTotals.rbl)) : "-"}</td>
-                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{holdedAndCashBankTotals.cash !== 0 ? fmt(Math.abs(holdedAndCashBankTotals.cash)) : "-"}</td>
-                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{holdedAndCashBankTotals.bank !== 0 ? fmt(Math.abs(holdedAndCashBankTotals.bank)) : "-"}</td>
-                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{holdedAndCashBankTotals.upi !== 0 ? fmt(Math.abs(holdedAndCashBankTotals.upi)) : "-"}</td>
-                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{bankUpi(holdedAndCashBankTotals) !== 0 ? fmt(Math.abs(bankUpi(holdedAndCashBankTotals))) : "-"}</td>
-                      <td className="px-4 py-3 text-right text-sm font-bold text-white font-mono">{fmt(Math.abs(holdedAndCashBankTotal))}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{holdedAndCashBankTotals.rbl !== 0 ? fmtExpense(holdedAndCashBankTotals.rbl) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{holdedAndCashBankTotals.cash !== 0 ? fmtExpense(holdedAndCashBankTotals.cash) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{holdedAndCashBankTotals.bank !== 0 ? fmtExpense(holdedAndCashBankTotals.bank) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{holdedAndCashBankTotals.upi !== 0 ? fmtExpense(holdedAndCashBankTotals.upi) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{bankUpi(holdedAndCashBankTotals) !== 0 ? fmtExpense(bankUpi(holdedAndCashBankTotals)) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-sm font-bold text-white font-mono">{fmtExpense(holdedAndCashBankTotal)}</td>
                       <td className="px-4 py-3"></td>
                     </tr>
                     <tr className="bg-[#1c1c1c] border-t border-[#333]">
                       <td colSpan={showBranch ? 5 : 4} className="px-4 py-3 text-right text-sm font-bold text-white">
                         TOTAL EXPENSES
                       </td>
-                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{grandTotalExpenseTotals.rbl !== 0 ? fmt(Math.abs(grandTotalExpenseTotals.rbl)) : "-"}</td>
-                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{grandTotalExpenseTotals.cash !== 0 ? fmt(Math.abs(grandTotalExpenseTotals.cash)) : "-"}</td>
-                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{grandTotalExpenseTotals.bank !== 0 ? fmt(Math.abs(grandTotalExpenseTotals.bank)) : "-"}</td>
-                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{grandTotalExpenseTotals.upi !== 0 ? fmt(Math.abs(grandTotalExpenseTotals.upi)) : "-"}</td>
-                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{bankUpi(grandTotalExpenseTotals) !== 0 ? fmt(Math.abs(bankUpi(grandTotalExpenseTotals))) : "-"}</td>
-                      <td className="px-4 py-3 text-right text-sm font-bold text-white font-mono">{fmt(Math.abs(grandTotalExpense))}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{grandTotalExpenseTotals.rbl !== 0 ? fmtExpense(grandTotalExpenseTotals.rbl) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{grandTotalExpenseTotals.cash !== 0 ? fmtExpense(grandTotalExpenseTotals.cash) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{grandTotalExpenseTotals.bank !== 0 ? fmtExpense(grandTotalExpenseTotals.bank) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{grandTotalExpenseTotals.upi !== 0 ? fmtExpense(grandTotalExpenseTotals.upi) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-xs font-bold text-white font-mono">{bankUpi(grandTotalExpenseTotals) !== 0 ? fmtExpense(bankUpi(grandTotalExpenseTotals)) : "-"}</td>
+                      <td className="px-4 py-3 text-right text-sm font-bold text-white font-mono">{fmtExpense(grandTotalExpense)}</td>
                       <td className="px-4 py-3"></td>
                     </tr>
                   </tbody>

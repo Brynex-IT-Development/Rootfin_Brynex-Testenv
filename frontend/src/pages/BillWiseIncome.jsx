@@ -3,6 +3,9 @@ import Headers from '../components/Header.jsx';
 import ChristmasTheme from '../components/ChristmasTheme.jsx';
 import { customAlert } from '../utils/customAlert.jsx';
 import { formatRentalTime } from '../utils/rentalTime.js';
+import { withBankSide, withoutBankSide } from '../utils/cashToBank.js';
+import OtherBankLabel from "../components/OtherBankLabel.jsx";
+import { useStoreBanks } from "../utils/storeBanks.js";
 import React, { useEffect, useMemo, useState, useRef, useCallback } from "react";
 import { customConfirm } from '../utils/customConfirm';
 import html2canvas from 'html2canvas-pro';
@@ -32,28 +35,28 @@ const CheckboxOption = (props) => {
 };
 
 const AllLoation = [
-    { locName: "Z-Edapally1", locCode: "144" },
+    { locName: "Zorucci Edappally", locCode: "144" },
     { locName: "Warehouse", locCode: "858" },
-    { locName: "G-Edappally", locCode: "702" },
+    { locName: "Suitor Guy Edappally", locCode: "702" },
     { locName: "HEAD OFFICE01", locCode: "759" },
-    { locName: "SG-Trivandrum", locCode: "700" },
-    { locName: "Z- Edappal", locCode: "100" },
-    { locName: "Z.Perinthalmanna", locCode: "133" },
-    { locName: "Z.Kottakkal", locCode: "122" },
-    { locName: "G.Kottayam", locCode: "701" },
-    { locName: "G.Perumbavoor", locCode: "703" },
-    { locName: "G.Thrissur", locCode: "704" },
-    { locName: "G.Chavakkad", locCode: "706" },
-    { locName: "G.Calicut ", locCode: "712" },
-    { locName: "G.Vadakara", locCode: "708" },
-    { locName: "G.Edappal", locCode: "707" },
-    { locName: "G.Perinthalmanna", locCode: "709" },
-    { locName: "G.Kottakkal", locCode: "711" },
-    { locName: "G.Manjeri", locCode: "710" },
-    { locName: "G.Palakkad ", locCode: "705" },
-    { locName: "G.Kalpetta", locCode: "717" },
-    { locName: "G.Kannur", locCode: "716" },
-    { locName: "G.MG Road", locCode: "718" },
+    { locName: "Suitor Guy Trivandrum", locCode: "700" },
+    { locName: "Zorucci Edappal", locCode: "100" },
+    { locName: "Zorucci Perinthalmanna", locCode: "133" },
+    { locName: "Zorucci Kottakkal", locCode: "122" },
+    { locName: "Suitor Guy Kottayam", locCode: "701" },
+    { locName: "Suitor Guy Perumbavoor", locCode: "703" },
+    { locName: "Suitor Guy Thrissur", locCode: "704" },
+    { locName: "Suitor Guy Chavakkad", locCode: "706" },
+    { locName: "Suitor Guy Kozhikode", locCode: "712" },
+    { locName: "Suitor Guy Vatakara", locCode: "708" },
+    { locName: "Suitor Guy Edappal", locCode: "707" },
+    { locName: "Suitor Guy Perinthalmanna", locCode: "709" },
+    { locName: "Suitor Guy Kottakkal", locCode: "711" },
+    { locName: "Suitor Guy Manjeri", locCode: "710" },
+    { locName: "Suitor Guy Palakkad", locCode: "705" },
+    { locName: "Suitor Guy Kalpetta", locCode: "717" },
+    { locName: "Suitor Guy Kannur", locCode: "716" },
+    { locName: "Suitor Guy MG Road", locCode: "718" },
     { locName: "Dappr Squad", locCode: "555" },
     { locName: "WAREHOUSE", locCode: "103" }
 ];
@@ -234,6 +237,7 @@ const customSelectStyles = {
 };
 
 const DayBookInc = () => {
+    const storeBanks = useStoreBanks();
     const [isSidebarOpen, setIsSidebarOpen] = useState(true);
 
     useEffect(() => {
@@ -665,7 +669,7 @@ const DayBookInc = () => {
                 };
             }
             return t;
-        });
+        }).map(withBankSide);
     }, [processedTransactions, editedTransactionsMap]);
 
     const dedupedTransactions = useMemo(() => {
@@ -977,7 +981,8 @@ const DayBookInc = () => {
         loadInitialData();
     }, [currentDate]);
 
-    const handleEditClick = async (transaction, index) => {
+    const handleEditClick = async (row, index) => {
+        const transaction = withoutBankSide(row);
         setIsSyncing(true);
 
         if (!transaction._id) {
@@ -1844,6 +1849,7 @@ const DayBookInc = () => {
                                                                         className="w-16 p-1 border border-gray-300 text-xs text-right"
                                                                     />
                                                                 ) : displayBank}
+                                                                {!isEditing && <OtherBankLabel entry={tx} storeBanks={storeBanks} />}
                                                             </td>
                                                             <td className="py-3.5 pl-2 pr-4 text-right text-xs text-gray-800 whitespace-nowrap">
                                                                 {isEditing ? (

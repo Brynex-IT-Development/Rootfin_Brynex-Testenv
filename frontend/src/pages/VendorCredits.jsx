@@ -1,3 +1,4 @@
+import { storeLabel } from "../data/storeNames.js";
 import { useState, useEffect, useRef } from "react";
 import { useEnterToSave } from "../hooks/useEnterToSave";
 import { createPortal } from "react-dom";
@@ -2046,24 +2047,24 @@ const NewVendorCreditForm = ({ creditId, isEditMode = false }) => {
                 <div className="space-y-2">
                   <Label>Branch</Label>
                   <Select value={branch} onChange={(e) => setBranch(e.target.value)}>
-                    <option value="Head Office">Head Office</option>
-                    <option value="Edapally Branch">Edapally Branch</option>
-                    <option value="Kottayam Branch">Kottayam Branch</option>
-                    <option value="Perumbavoor Branch">Perumbavoor Branch</option>
-                    <option value="Thrissur Branch">Thrissur Branch</option>
-                    <option value="Chavakkad Branch">Chavakkad Branch</option>
-                    <option value="Palakkad Branch">Palakkad Branch</option>
-                    <option value="Perinthalmanna Branch">Perinthalmanna Branch</option>
-                    <option value="Kottakkal Branch">Kottakkal Branch</option>
-                    <option value="Kalpetta Branch">Kalpetta Branch</option>
-                    <option value="Edappal Branch">Edappal Branch</option>
-                    <option value="Kannur Branch">Kannur Branch</option>
-                    <option value="Manjery Branch">Manjery Branch</option>
-                    <option value="Calicut">Calicut</option>
+                    <option value="Head Office">{storeLabel("Head Office")}</option>
+                    <option value="Edapally Branch">{storeLabel("Edapally Branch")}</option>
+                    <option value="Kottayam Branch">{storeLabel("Kottayam Branch")}</option>
+                    <option value="Perumbavoor Branch">{storeLabel("Perumbavoor Branch")}</option>
+                    <option value="Thrissur Branch">{storeLabel("Thrissur Branch")}</option>
+                    <option value="Chavakkad Branch">{storeLabel("Chavakkad Branch")}</option>
+                    <option value="Palakkad Branch">{storeLabel("Palakkad Branch")}</option>
+                    <option value="Perinthalmanna Branch">{storeLabel("Perinthalmanna Branch")}</option>
+                    <option value="Kottakkal Branch">{storeLabel("Kottakkal Branch")}</option>
+                    <option value="Kalpetta Branch">{storeLabel("Kalpetta Branch")}</option>
+                    <option value="Edappal Branch">{storeLabel("Edappal Branch")}</option>
+                    <option value="Kannur Branch">{storeLabel("Kannur Branch")}</option>
+                    <option value="Manjery Branch">{storeLabel("Manjery Branch")}</option>
+                    <option value="Calicut">{storeLabel("Calicut")}</option>
                     <option value="Warehouse">Warehouse</option>
-                    <option value="Grooms Trivandrum">Grooms Trivandrum</option>
-                    <option value="SuitorGuy MG Road">SuitorGuy MG Road</option>
-                    <option value="Vadakara Branch">Vadakara Branch</option>
+                    <option value="Grooms Trivandrum">{storeLabel("Grooms Trivandrum")}</option>
+                    <option value="SuitorGuy MG Road">{storeLabel("SuitorGuy MG Road")}</option>
+                    <option value="Vadakara Branch">{storeLabel("Vadakara Branch")}</option>
                   </Select>
                 </div>
 
@@ -2155,23 +2156,23 @@ const NewVendorCreditForm = ({ creditId, isEditMode = false }) => {
                   <Label>Warehouse</Label>
                   <Select value={warehouse} onChange={(e) => setWarehouse(e.target.value)}>
                     <option value="">Select a warehouse</option>
-                    <option value="Calicut">Calicut</option>
-                    <option value="Chavakkad Branch">Chavakkad Branch</option>
-                    <option value="Edapally Branch">Edapally Branch</option>
-                    <option value="Edappal Branch">Edappal Branch</option>
-                    <option value="Grooms Trivandrum">Grooms Trivandrum</option>
-                    <option value="Head Office">Head Office</option>
-                    <option value="Kalpetta Branch">Kalpetta Branch</option>
-                    <option value="Kannur Branch">Kannur Branch</option>
-                    <option value="Kottakkal Branch">Kottakkal Branch</option>
-                    <option value="Kottayam Branch">Kottayam Branch</option>
-                    <option value="Manjery Branch">Manjery Branch</option>
-                    <option value="Palakkad Branch">Palakkad Branch</option>
-                    <option value="Perinthalmanna Branch">Perinthalmanna Branch</option>
-                    <option value="Perumbavoor Branch">Perumbavoor Branch</option>
-                    <option value="SuitorGuy MG Road">SuitorGuy MG Road</option>
-                    <option value="Thrissur Branch">Thrissur Branch</option>
-                    <option value="Vadakara Branch">Vadakara Branch</option>
+                    <option value="Calicut">{storeLabel("Calicut")}</option>
+                    <option value="Chavakkad Branch">{storeLabel("Chavakkad Branch")}</option>
+                    <option value="Edapally Branch">{storeLabel("Edapally Branch")}</option>
+                    <option value="Edappal Branch">{storeLabel("Edappal Branch")}</option>
+                    <option value="Grooms Trivandrum">{storeLabel("Grooms Trivandrum")}</option>
+                    <option value="Head Office">{storeLabel("Head Office")}</option>
+                    <option value="Kalpetta Branch">{storeLabel("Kalpetta Branch")}</option>
+                    <option value="Kannur Branch">{storeLabel("Kannur Branch")}</option>
+                    <option value="Kottakkal Branch">{storeLabel("Kottakkal Branch")}</option>
+                    <option value="Kottayam Branch">{storeLabel("Kottayam Branch")}</option>
+                    <option value="Manjery Branch">{storeLabel("Manjery Branch")}</option>
+                    <option value="Palakkad Branch">{storeLabel("Palakkad Branch")}</option>
+                    <option value="Perinthalmanna Branch">{storeLabel("Perinthalmanna Branch")}</option>
+                    <option value="Perumbavoor Branch">{storeLabel("Perumbavoor Branch")}</option>
+                    <option value="SuitorGuy MG Road">{storeLabel("SuitorGuy MG Road")}</option>
+                    <option value="Thrissur Branch">{storeLabel("Thrissur Branch")}</option>
+                    <option value="Vadakara Branch">{storeLabel("Vadakara Branch")}</option>
                     <option value="Warehouse">Warehouse</option>
                   </Select>
                 </div>

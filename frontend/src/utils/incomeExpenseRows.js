@@ -62,7 +62,8 @@ const applyDayBookEdits = (items, type, prefix, edits) =>
 // { income, returnable, expense, holded, cashToBank, bankToCash }.
 // queryAllMongo: one LocCode=all query for our own entries instead of one per store.
 // includeAdminExpenses: false leaves out expenses entered by admins.
-export const loadReportRows = async ({ apiUrl, from, to, locCodes, queryAllMongo, includeAdminExpenses, signal }) => {
+// mongoOnly: leaves out the rental (TWS) transactions.
+export const loadReportRows = async ({ apiUrl, from, to, locCodes, queryAllMongo, includeAdminExpenses, mongoOnly = false, signal }) => {
   const safeFetch = async (url) => {
     try {
       const res = await fetch(url, { signal });
@@ -74,7 +75,7 @@ export const loadReportRows = async ({ apiUrl, from, to, locCodes, queryAllMongo
   const locCode = locCodes.length === 1 ? locCodes[0] : "";
 
   // TWS rental endpoints only exist for retail stores, so exclude department codes
-  const twsLocCodes = locCodes.filter(lc => !DEPT_CODES.has(String(lc)));
+  const twsLocCodes = mongoOnly ? [] : locCodes.filter(lc => !DEPT_CODES.has(String(lc)));
 
   const twsResults = await Promise.all(
     twsLocCodes.map(lc => Promise.all([
@@ -296,6 +297,7 @@ export const loadReportRows = async ({ apiUrl, from, to, locCodes, queryAllMongo
       rbl: Number(t.rbl || t.rblRazorPay || 0),
       bank: Number(t.bank || 0),
       upi: Number(t.upi || 0),
+      bankAccount: t.bankAccount || "",
       locCode: t.locCode || locCode,
       _id: t._id,
     };

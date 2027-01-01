@@ -1,3 +1,4 @@
+import { storeLabel } from "../data/storeNames.js";
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useEnterToSave } from "../hooks/useEnterToSave";
 import { createPortal } from "react-dom";
@@ -93,10 +94,10 @@ const WarehouseDropdown = ({ value, onChange, options, placeholder = "Select war
   }, [isOpen]);
 
   const filteredOptions = options.filter((opt) =>
-    opt.toLowerCase().includes(searchTerm.toLowerCase())
+    `${storeLabel(opt)} ${opt}`.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
-  const selectedLabel = value || placeholder;
+  const selectedLabel = storeLabel(value) || placeholder;
 
   const dropdownPortal = isOpen && !disabled ? (
     <div
@@ -138,7 +139,7 @@ const WarehouseDropdown = ({ value, onChange, options, placeholder = "Select war
                   value === option ? "bg-[#eef2ff] text-[#2563eb]" : "text-[#1f2937]"
                 }`}
               >
-                {option}
+                {storeLabel(option)}
               </div>
             ))
           )}

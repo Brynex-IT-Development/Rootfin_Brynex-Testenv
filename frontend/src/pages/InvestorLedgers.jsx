@@ -83,6 +83,9 @@ const formatMonthDisplay = (month) => {
   return new Date(y, m - 1, 1).toLocaleString("en-US", { month: "long", year: "numeric" });
 };
 
+// Distribution Date of the latest payment in the range (the one Payment Date shows)
+const lastDistributionMonth = (row) => row.payments?.[row.payments.length - 1]?.distributionMonth || "";
+
 // The investor's value for one month, or null when not set
 const monthValueOf = (inv, month) => {
   const entry = (inv.monthlyDistributions || []).find((d) => d.month === month);
@@ -234,6 +237,7 @@ const DistributionValueEntry = ({ investors, investorsLoaded, onSaved }) => {
 };
 
 const COLS = 9;
+const DISTRIBUTION_COLS = 10; // Share Distribution also has Distribution Date
 const th ="py-3.5 px-3 text-center border-r border-white/10 last:border-r-0";
 const td = "py-3.5 px-3 text-center border-r border-gray-100 last:border-r-0";
 const sub = "py-3 px-3 text-center border-r border-gray-100 last:border-r-0";
@@ -251,7 +255,9 @@ const InvestorLedgers = () => {
   const [dateFrom, setDateFrom] = useState(formatDateStr(firstDay));
   const [dateTo, setDateTo] = useState(formatDateStr(today));
   const [locCode, setLocCode] = useState("all");
-  const [investorCode, setInvestorCode] = useState("all"); // Investor ID: all their stores
+  const [investorCode, setInvestorCode] = useState("all"); // Investor ID
+  // The store was filled in by picking an investor, not chosen by the user
+  const [storeAutoPicked, setStoreAutoPicked] = useState(false);
 
   const [investors, setInvestors] = useState([]); // one item per investment
   const [investorsLoaded, setInvestorsLoaded] = useState(false);
@@ -290,12 +296,42 @@ const InvestorLedgers = () => {
   const investorOptions = useMemo(() => {
     const map = new Map();
     investors.forEach((i) => {
-      const entry = map.get(i.investorCode) || { code: i.investorCode, name: i.name, stores: [] };
+      const entry = map.get(i.investorCode) || { code: i.investorCode, name: i.name, stores: [], locCodes: [] };
       if (!entry.stores.includes(i.storeName)) entry.stores.push(i.storeName);
+      const loc = String(i.locCode || "");
+      if (!entry.locCodes.includes(loc)) entry.locCodes.push(loc);
       map.set(i.investorCode, entry);
     });
     return [...map.values()];
   }, [investors]);
+  // Only the investors of the selected store
+  const storeInvestorOptions =
+    locCode === "all" ? investorOptions : investorOptions.filter((i) => i.locCodes.includes(String(locCode)));
+
+  // A selected investor who isn't in the new store is cleared
+  const handleStoreChange = (code) => {
+    setLocCode(code);
+    setStoreAutoPicked(false);
+    const investor = investorOptions.find((i) => i.code === investorCode);
+    if (code !== "all" && investor && !investor.locCodes.includes(String(code))) setInvestorCode("all");
+  };
+
+  // Picking an investor selects their store. An investor in several stores keeps
+  // the store as it is (All Stores shows every one). Going back to All Investors
+  // undoes a store that was filled in this way.
+  const handleInvestorChange = (code) => {
+    setInvestorCode(code);
+    if (code === "all") {
+      if (storeAutoPicked) setLocCode("all");
+      setStoreAutoPicked(false);
+      return;
+    }
+    const codes = investorOptions.find((i) => i.code === code)?.locCodes || [];
+    if (locCode === "all" && codes.length === 1 && locations.some((l) => String(l.locCode) === codes[0])) {
+      setLocCode(codes[0]);
+      setStoreAutoPicked(true);
+    }
+  };
   const repeatInvestments = useMemo(() => repeatInvestmentIds(investors), [investors]);
 
   const fetchLedger = async (which = tab) => {
@@ -377,6 +413,7 @@ const InvestorLedgers = () => {
       : [
           { label: "Type", value: (r) => r.type },
           { label: "Payment Date", value: (r) => csvDate(r.paymentDate) },
+          { label: "Distribution Date", value: (r) => (r.distributionMonth ? formatMonthDisplay(r.distributionMonth) : "") },
           ...who,
           { label: "Distribution Value (₹)", value: (r) => r.distributionValue },
           { label: "Capital (%)", value: (r) => r.capitalPercent },
@@ -414,6 +451,7 @@ const InvestorLedgers = () => {
               ...base,
               type: "Investor",
               paymentDate: row.lastPaymentDate,
+              distributionMonth: lastDistributionMonth(row),
               distributionValue: isValueSet(row.distributionValue) ? csvAmount(row.distributionValue) : "",
               capitalPercent: Number(row.capitalPercent) || 0,
               investorProfit: csvAmount(row.investorProfit),
@@ -424,6 +462,7 @@ const InvestorLedgers = () => {
               ...base,
               type: "Payment",
               paymentDate: p.date,
+              distributionMonth: p.distributionMonth,
               payment: csvAmount(p.amount),
               balance: csvAmount(p.balance),
               remarks: p.remarks,
@@ -433,7 +472,7 @@ const InvestorLedgers = () => {
 
     const totalsRow = isCapital
       ? ["TOTAL", "", "", "", "", csvAmount(totals.totalInvestment), "", "", csvAmount(totals.totalWithdrawn), csvAmount(totals.totalBalance), ""]
-      : ["TOTAL", "", "", "", "", csvAmount(totals.totalDistribution), "", csvAmount(totals.totalProfit), csvAmount(totals.totalPaid), csvAmount(totals.totalBalance), "", ""];
+      : ["TOTAL", "", "", "", "", "", csvAmount(totals.totalDistribution), "", csvAmount(totals.totalProfit), csvAmount(totals.totalPaid), csvAmount(totals.totalBalance), "", ""];
 
     const f = fetchedWith || { dateFrom, dateTo, locCode, investorCode };
     const locName = locations.find((l) => String(l.locCode) === String(f.locCode))?.locName || f.locCode;
@@ -447,10 +486,10 @@ const InvestorLedgers = () => {
 
   const statusRow = (loadingText, emptyText) =>
     loading ? (
-      <tr><td colSpan={COLS} className="py-14 text-center text-gray-400">{loadingText}</td></tr>
+      <tr><td colSpan={tab === "capital" ? COLS : DISTRIBUTION_COLS} className="py-14 text-center text-gray-400">{loadingText}</td></tr>
     ) : (
       <tr>
-        <td colSpan={COLS} className="py-14 text-center text-gray-400">
+        <td colSpan={tab === "capital" ? COLS : DISTRIBUTION_COLS} className="py-14 text-center text-gray-400">
           {hasFetched ? emptyText : "Select a date range and click Fetch Data to view records."}
         </td>
       </tr>
@@ -531,7 +570,7 @@ const InvestorLedgers = () => {
           <div>
             <label className="block text-xs font-medium text-gray-600 mb-1.5">Store/Location</label>
             <div className="relative">
-            <select value={locCode} onChange={(e) => setLocCode(e.target.value)} className={`${filterClass} min-w-[200px] pr-10 appearance-none cursor-pointer`}>
+            <select value={locCode} onChange={(e) => handleStoreChange(e.target.value)} className={`${filterClass} min-w-[200px] pr-10 appearance-none cursor-pointer`}>
               <option value="all">All Stores</option>
               {locations.map((l) => (
                 <option key={l.locCode} value={l.locCode}>{l.locName}</option>
@@ -543,9 +582,9 @@ const InvestorLedgers = () => {
           <div>
             <label className="block text-xs font-medium text-gray-600 mb-1.5">Investor</label>
             <div className="relative">
-            <select value={investorCode} onChange={(e) => setInvestorCode(e.target.value)} className={`${filterClass} min-w-[200px] pr-10 appearance-none cursor-pointer`}>
+            <select value={investorCode} onChange={(e) => handleInvestorChange(e.target.value)} className={`${filterClass} min-w-[200px] pr-10 appearance-none cursor-pointer`}>
               <option value="all">All Investors</option>
-              {investorOptions.map((i) => (
+              {storeInvestorOptions.map((i) => (
                 <option key={i.code} value={i.code} title={i.stores.join(", ")}>
                   {i.name} ({i.code}){i.stores.length > 1 ? ` · ${i.stores.length} stores` : ""}
                 </option>
@@ -651,6 +690,7 @@ const InvestorLedgers = () => {
                   <tr className="bg-[#1F1F1F] text-white text-[11px] font-semibold tracking-wide uppercase">
                     <th className="py-3.5 px-3 w-10 border-r border-white/10"></th>
                     <th className={th}>Payment Date</th>
+                    <th className={th} title="The month the payment is for (picked in Record Expense). With several payments, the latest one; open the row to see each.">Distribution Date</th>
                     <th className={`${th} text-left!`}>Investor Details</th>
                     <th className={th}>Store/ Location</th>
                     <th className={th} title="Total of the monthly values (Share Distribution Value tab) for every month up to the To date">Distribution Value</th>
@@ -672,6 +712,7 @@ const InvestorLedgers = () => {
                                 <ExpandButton open={isOpen} onClick={() => toggleRow(row._id)} label="payments" />
                               </td>
                               <td className={`${td} whitespace-nowrap text-gray-800`}>{formatDateDisplay(row.lastPaymentDate)}</td>
+                              <td className={`${td} whitespace-nowrap text-gray-800`}>{formatMonthDisplay(lastDistributionMonth(row))}</td>
                               <td className={`${td} text-left!`}><InvestorCell row={row} showInvestment={repeatInvestments.has(row._id)} /></td>
                               <td className={`${td} font-medium text-gray-900`}>{row.storeName}</td>
                               <td className={`${td} whitespace-nowrap`}>
@@ -686,7 +727,7 @@ const InvestorLedgers = () => {
                               <>
                                 {(row.payments || []).length === 0 && (
                                   <tr className={subRow}>
-                                    <td colSpan={COLS} className="py-3 px-4 text-center text-xs text-gray-400">
+                                    <td colSpan={DISTRIBUTION_COLS} className="py-3 px-4 text-center text-xs text-gray-400">
                                       No payments between the selected dates.
                                     </td>
                                   </tr>
@@ -695,13 +736,14 @@ const InvestorLedgers = () => {
                                   <tr key={p._id} className={subRow}>
                                     <td className="border-r border-gray-100"></td>
                                     <td className={`${sub} whitespace-nowrap text-gray-700`}>{formatDateDisplay(p.date)}</td>
+                                    <td className={`${sub} whitespace-nowrap text-gray-700`}>{formatMonthDisplay(p.distributionMonth)}</td>
                                     <td colSpan={5} className={`${sub} text-xs text-gray-400`}>{p.remarks}</td>
                                     <td className={`${sub} text-gray-700`}>{formatCurrency(p.amount)}</td>
                                     <td className={`${sub} text-gray-700`}>{formatCurrency(p.balance)}</td>
                                   </tr>
                                 ))}
                                 <tr className={subRow}>
-                                  <td colSpan={COLS} className="py-2.5 px-4">
+                                  <td colSpan={DISTRIBUTION_COLS} className="py-2.5 px-4">
                                     <FromExpenseNote category="Investors Distribution" />
                                   </td>
                                 </tr>
@@ -714,7 +756,7 @@ const InvestorLedgers = () => {
                 {rows.length > 0 && !loading && (
                   <tfoot>
                     <tr className="bg-[#F3F4F6] text-gray-900 text-[13px] font-bold border-t border-gray-200">
-                      <td className={`${td} text-left! pl-6 uppercase tracking-wider`} colSpan={4}>Total</td>
+                      <td className={`${td} text-left! pl-6 uppercase tracking-wider`} colSpan={5}>Total</td>
                       <td className={td}>{formatCurrency(totals.totalDistribution)}</td>
                       <td className={td}></td>
                       <td className={td}>{formatCurrency(totals.totalProfit)}</td>

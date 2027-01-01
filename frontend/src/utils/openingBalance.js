@@ -1,4 +1,6 @@
-import { fetchManualBankOpening, manualBankStores, loadBankOpening, applyBankOpening } from "./bankOpening.js";
+import { fetchManualBankOpening, manualBankStores, carryBankOpening, otherBankTotals } from "./bankOpening.js";
+import { withBankSide, isCashBankTransfer } from "./cashToBank.js";
+import { fetchStoreBanks } from "./storeBanks.js";
 import { loadReportRows } from "./incomeExpenseRows.js";
 
 export const openingDateFor = (fromDate) => {
@@ -11,6 +13,7 @@ export const openingDateFor = (fromDate) => {
 // Opening balance of every store (locCodes = all of them) for the day before fromDate.
 // For a store with a manual bank balance, Bank + UPI is that balance carried forward, exactly
 // as in the Income & Expense report; for any other store it is the day's own bank and UPI.
+// `otherBanks` is the part of a store's amount that is in a bank other than its own.
 export const fetchOpeningBalances = async ({
   apiUrl,
   twsBaseUrl,
@@ -21,7 +24,10 @@ export const fetchOpeningBalances = async ({
   signal,
 }) => {
   const openingDay = openingDateFor(fromDate);
-  const manualBank = await fetchManualBankOpening(apiUrl, fromDate, signal);
+  const [manualBank, storeBanks] = await Promise.all([
+    fetchManualBankOpening(apiUrl, fromDate, signal),
+    fetchStoreBanks(apiUrl, signal),
+  ]);
   const manualStores = new Set(manualBankStores(manualBank, locCodes));
   const departmentCodeSet = new Set(departmentCodes);
   const fetchJson = async (url) => {
@@ -98,7 +104,7 @@ export const fetchOpeningBalances = async ({
     });
     const finalTws = twsRows.map((row) => edits.get(`${String(row.invoiceNo).trim()}-${row.type}`) || row);
     const mongoTxns = Array.isArray(mongo) ? mongo : (mongo?.data || []);
-    const mongoRows = mongoTxns.filter((transaction) => !transaction.isAdminLevel).map((transaction) => {
+    const mongoRows = mongoTxns.filter((transaction) => !transaction.isAdminLevel).map(withBankSide).map((transaction) => {
       const invoiceNo = (transaction.invoiceNo || "").toUpperCase();
       const isReturn = (transaction.type || "").toLowerCase() === "return"
         || (transaction.subCategory || "").toLowerCase().includes("return")
@@ -109,6 +115,8 @@ export const fetchOpeningBalances = async ({
       const upi = Number(transaction.upi || 0);
       return {
         _id: transaction._id,
+        bankAccount: transaction.bankAccount,
+        transfer: isCashBankTransfer(transaction),
         bank: isReturn ? -Math.abs(bank) : bank,
         upi: isReturn ? -Math.abs(upi) : upi,
       };
@@ -117,9 +125,10 @@ export const fetchOpeningBalances = async ({
       new Map([...finalTws, ...mongoRows].map((row, index) => [row._id ? String(row._id) : `row-${index}`, row])).values()
     );
     const add = (value) => (isNaN(+value) ? 0 : +value);
+    const changes = rows.map((row) => ({ locCode, bankAccount: row.bankAccount, amount: add(row.bank) + add(row.upi), transfer: !!row.transfer }));
     return rows.reduce(
-      (totals, row) => ({ bank: totals.bank + add(row.bank), upi: totals.upi + add(row.upi) }),
-      { bank: 0, upi: 0 }
+      (totals, row) => ({ ...totals, bank: totals.bank + add(row.bank), upi: totals.upi + add(row.upi) }),
+      { bank: 0, upi: 0, otherBanks: otherBankTotals(changes, storeBanks)[locCode] || [] }
     );
   };
 
@@ -140,17 +149,21 @@ export const fetchOpeningBalances = async ({
         rbl: Number(saved?.data?.rbl ?? 0) || 0,
         bank: bankUpi.bank,
         upi: bankUpi.upi,
+        otherBanks: bankUpi.otherBanks || [],
         found: !!saved?.data,
       };
     })
   );
-  if (manualStores.size === 0) return openingPromise;
+  if (!manualBank) return openingPromise;
 
-  const loadRows = (from, to, stores) =>
-    loadReportRows({ apiUrl, from, to, locCodes: stores, queryAllMongo: false, includeAdminExpenses, signal });
-  const [rows, bankOpening] = await Promise.all([
-    openingPromise,
-    loadBankOpening({ manualBank, fromDate, openingDay, locCodes, loadRows }),
-  ]);
-  return applyBankOpening(rows, bankOpening);
+  const loadRows = async (from, to, stores, mongoOnly) => {
+    const queryAllMongo = mongoOnly && stores.length > 1;
+    const sections = await loadReportRows({ apiUrl, from, to, locCodes: stores, queryAllMongo, includeAdminExpenses, mongoOnly, signal });
+    if (!queryAllMongo) return sections;
+    const wanted = new Set(stores);
+    return Object.fromEntries(
+      Object.entries(sections).map(([name, list]) => [name, list.filter((row) => wanted.has(String(row.locCode)))])
+    );
+  };
+  return carryBankOpening({ rows: await openingPromise, manualBank, fromDate, openingDay, storeBanks, loadRows });
 };

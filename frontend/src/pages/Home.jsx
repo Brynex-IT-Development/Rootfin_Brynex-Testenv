@@ -8,34 +8,36 @@ import { BarChart, Bar, Cell, XAxis, YAxis, Tooltip, ResponsiveContainer } from 
 import baseUrl from '../api/api.js';
 import { isExpenseCategory as isExpenseCategoryTransaction } from '../../../shared/financialCategories.mjs';
 import { fetchOpeningBalances, openingDateFor } from '../utils/openingBalance.js';
+import { groupOpeningByBank, bankStoresText, BANKS_WITHOUT_LOGIN } from '../utils/storeBanks.js';
+import { countSharedBalanceOnce } from '../utils/bankOpening.js';
 
 const STORE_LIST = [
   { locName: "Dappr Squad", locCode: "555" },
-  { locName: "G-Edappal", locCode: "707" },
-  { locName: "G-Edappally", locCode: "702" },
-  { locName: "G-Kalpetta", locCode: "717" },
-  { locName: "G-Kannur", locCode: "716" },
-  { locName: "G-Kottakkal", locCode: "711" },
-  { locName: "G-Kottayam", locCode: "701" },
-  { locName: "G-Manjeri", locCode: "710" },
-  { locName: "G-Mg Road", locCode: "718" },
-  { locName: "G-Palakkad", locCode: "705" },
-  { locName: "G-Perinthalmanna", locCode: "709" },
-  { locName: "G-Perumbavoor", locCode: "703" },
-  { locName: "G-Thrissur", locCode: "704" },
-  { locName: "G-Vadakara", locCode: "708" },
-  { locName: "G-Chavakkad", locCode: "706" },
-  { locName: "G-Calicut", locCode: "712" },
+  { locName: "Suitor Guy Edappal", locCode: "707" },
+  { locName: "Suitor Guy Edappally", locCode: "702" },
+  { locName: "Suitor Guy Kalpetta", locCode: "717" },
+  { locName: "Suitor Guy Kannur", locCode: "716" },
+  { locName: "Suitor Guy Kottakkal", locCode: "711" },
+  { locName: "Suitor Guy Kottayam", locCode: "701" },
+  { locName: "Suitor Guy Manjeri", locCode: "710" },
+  { locName: "Suitor Guy MG Road", locCode: "718" },
+  { locName: "Suitor Guy Palakkad", locCode: "705" },
+  { locName: "Suitor Guy Perinthalmanna", locCode: "709" },
+  { locName: "Suitor Guy Perumbavoor", locCode: "703" },
+  { locName: "Suitor Guy Thrissur", locCode: "704" },
+  { locName: "Suitor Guy Vatakara", locCode: "708" },
+  { locName: "Suitor Guy Chavakkad", locCode: "706" },
+  { locName: "Suitor Guy Kozhikode", locCode: "712" },
   { locName: "HEAD OFFICE01", locCode: "759" },
   { locName: "Office", locCode: "102" },
   { locName: "Production", locCode: "101" },
-  { locName: "SG-Trivandrum", locCode: "700" },
+  { locName: "Suitor Guy Trivandrum", locCode: "700" },
   { locName: "Warehouse", locCode: "858" },
   { locName: "WAREHOUSE", locCode: "103" },
-  { locName: "Z-Edappal", locCode: "100" },
-  { locName: "Z-Edapally", locCode: "144" },
-  { locName: "Z-Kottakkal", locCode: "122" },
-  { locName: "Z-Perinthalmanna", locCode: "133" },
+  { locName: "Zorucci Edappal", locCode: "100" },
+  { locName: "Zorucci Edappally", locCode: "144" },
+  { locName: "Zorucci Kottakkal", locCode: "122" },
+  { locName: "Zorucci Perinthalmanna", locCode: "133" },
 ];
 
 
@@ -250,7 +252,7 @@ const Dashboard = ({ isSidebarOpen }) => {
           const bankName = String(user?.bankName ?? "").trim();
           if (locCode && bankName && !banksByStore[locCode]) banksByStore[locCode] = bankName;
         });
-        setStoreBanks(banksByStore);
+        setStoreBanks({ ...BANKS_WITHOUT_LOGIN, ...banksByStore });
 
         let closedArr = [];
         let lateArr = [];
@@ -466,14 +468,14 @@ const Dashboard = ({ isSidebarOpen }) => {
 
         const getShortName = (name) => {
           const map = {
-            "G-Edappal": "G-EDP", "G-Edappally": "G-EDY", "G-Kalpetta": "G-KPT",
-            "G-Kannur": "G-KNR", "G-Kottakkal": "G-KTL", "G-Kottayam": "G-KTM",
-            "G-Manjeri": "G-MNJ", "G-Mg Road": "G-MGR", "G-Palakkad": "G-PKD",
-            "G-Perinthalmanna": "G-PMN", "G-Perumbavoor": "G-PBV", "G-Thrissur": "G-TCR",
-            "G-Vadakara": "G-VDK", "G-Chavakkad": "G-CVD", "G-Calicut": "G-CLT",
+            "Suitor Guy Edappal": "G-EDP", "Suitor Guy Edappally": "G-EDY", "Suitor Guy Kalpetta": "G-KPT",
+            "Suitor Guy Kannur": "G-KNR", "Suitor Guy Kottakkal": "G-KTL", "Suitor Guy Kottayam": "G-KTM",
+            "Suitor Guy Manjeri": "G-MNJ", "Suitor Guy MG Road": "G-MGR", "Suitor Guy Palakkad": "G-PKD",
+            "Suitor Guy Perinthalmanna": "G-PMN", "Suitor Guy Perumbavoor": "G-PBV", "Suitor Guy Thrissur": "G-TCR",
+            "Suitor Guy Vatakara": "G-VDK", "Suitor Guy Chavakkad": "G-CVD", "Suitor Guy Kozhikode": "G-CLT",
             "Dappr Squad": "DAPR",
-            "SG-Trivandrum": "SG-TVM", "Z-Edappal": "Z-EDP", "Z-Edapally": "Z-EDY",
-            "Z-Kottakkal": "Z-KTL", "Z-Perinthalmanna": "Z-PMN",
+            "Suitor Guy Trivandrum": "SG-TVM", "Zorucci Edappal": "Z-EDP", "Zorucci Edappally": "Z-EDY",
+            "Zorucci Kottakkal": "Z-KTL", "Zorucci Perinthalmanna": "Z-PMN",
             "HEAD OFFICE01": "HO", "Office": "OFFICE", "Production": "PROD",
             "Warehouse": "WH-858", "WAREHOUSE": "WH-103"
           };
@@ -594,8 +596,9 @@ const Dashboard = ({ isSidebarOpen }) => {
   const activeRetTotals = isStoreFiltered ? sumStoreTotals("retTotals") : retTotals;
   const activeExpTotals = isStoreFiltered ? sumStoreTotals("expTotals") : expTotals;
   const activeNetTotals = isStoreFiltered ? sumStoreTotals("netTotals") : netTotals;
-  const activeOpeningTotals = openingBalances
-    .filter((balance) => inSelection(balance.locCode))
+  // A bank balance shared by several of the selected stores is added once
+  const activeOpenings = countSharedBalanceOnce(openingBalances.filter((balance) => inSelection(balance.locCode)));
+  const activeOpeningTotals = activeOpenings
     .reduce(
       (totals, balance) => ({
         cash: totals.cash + balance.cash,
@@ -618,17 +621,7 @@ const Dashboard = ({ isSidebarOpen }) => {
     upi: activeNetTotals.upi + activeOpeningTotals.upi,
   };
 
-  const openingBalancesForBanks = openingBalances.filter((balance) => inSelection(balance.locCode));
-  const bankOverview = Object.values(
-    openingBalancesForBanks.reduce((groups, balance) => {
-      const name = (storeBanks[balance.locCode] || "").trim().replace(/\s+/g, " ");
-      const key = name.toLowerCase();
-      if (!groups[key]) groups[key] = { key, name: name || "No bank set", stores: 0, amount: 0 };
-      groups[key].stores += 1;
-      groups[key].amount += balance.bank + balance.upi;
-      return groups;
-    }, {})
-  ).sort((a, b) => (a.key === "") - (b.key === "") || b.amount - a.amount);
+  const bankOverview = groupOpeningByBank(activeOpenings, storeBanks);
   const bankOverviewTotal = bankOverview.reduce((total, bank) => total + bank.amount, 0);
   const openingDay = openingDateFor(dateFrom);
   const openingDayLabel = new Date(`${openingDay}T00:00:00`).toLocaleDateString("en-IN", {
@@ -648,7 +641,11 @@ const Dashboard = ({ isSidebarOpen }) => {
   const openingByStore = new Map(openingBalances.map((balance) => [String(balance.locCode), sum(balance)]));
   const displayedChartData = chartData
     .filter(d => inSelection(d.locCode))
-    .map(d => ({ ...d, income: d.income + (openingByStore.get(String(d.locCode)) || 0) }));
+    .map(d => ({
+      ...d,
+      fullName: STORE_LIST.find(s => s.locCode === String(d.locCode))?.locName || d.fullName,
+      income: d.income + (openingByStore.get(String(d.locCode)) || 0),
+    }));
 
   let displayedDaybooks = [];
   if (daybookFilter === "All") displayedDaybooks = [
@@ -905,7 +902,7 @@ const Dashboard = ({ isSidebarOpen }) => {
                           <div key={bank.key || "no-bank"} className="flex items-center justify-between gap-3 rounded-xl bg-gray-50 px-3 py-2.5">
                             <div className="min-w-0">
                               <p className="truncate text-[13px] font-semibold text-gray-800">{bank.name}</p>
-                              <p className="text-[11px] text-gray-500">{bank.stores} {bank.stores === 1 ? "store" : "stores"}</p>
+                              <p className="text-[11px] text-gray-500">{bankStoresText(bank)}</p>
                             </div>
                             <strong className="shrink-0 text-[13px] font-bold text-gray-900">{fmt(bank.amount)}</strong>
                           </div>

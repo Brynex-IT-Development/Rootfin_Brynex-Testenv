@@ -167,7 +167,7 @@ const storeNameKey = (locCode, name) => `${String(locCode || "")}|${nameKey(name
  *  - Expenses tagged with the investor's id (picked on the expense page).
  *  - Older ones saved without an id: matched by investor name (sub category) in
  *    the investor's store. Only untagged ones, so none is counted twice.
- * Entries are oldest first: { _id, date, amount (positive), remarks, invoiceNo }.
+ * Entries are oldest first: { _id, date, amount (positive), remarks, invoiceNo, distributionMonth }.
  */
 const getInvestorExpenses = async (investors, category, to) => {
   const byInvestor = new Map(investors.map((inv) => [String(inv._id), []]));
@@ -200,7 +200,7 @@ const getInvestorExpenses = async (investors, category, to) => {
   if (to) query.date = { $lte: to };
 
   const txns = await Transaction.find(query, {
-    date: 1, cash: 1, rbl: 1, bank: 1, upi: 1, remark: 1, invoiceNo: 1, investorId: 1, subCategory: 1, locCode: 1,
+    date: 1, cash: 1, rbl: 1, bank: 1, upi: 1, remark: 1, invoiceNo: 1, investorId: 1, subCategory: 1, locCode: 1, distributionMonth: 1,
   })
     .sort({ date: 1, _id: 1 })
     .lean();
@@ -215,6 +215,7 @@ const getInvestorExpenses = async (investors, category, to) => {
       amount: sumPaid([t]).total, // expenses are stored negative
       remarks: String(t.remark || "").replace(/^\s*\[(in)?direct\]\s*/i, ""),
       invoiceNo: t.invoiceNo || "",
+      distributionMonth: t.distributionMonth || "", // "YYYY-MM"; "" on withdrawals and older payments
     });
   }
   return byInvestor;

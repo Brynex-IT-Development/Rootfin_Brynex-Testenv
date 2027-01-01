@@ -1,3 +1,4 @@
+import { storeLabel } from "../data/storeNames.js";
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useEnterToSave } from "../hooks/useEnterToSave";
 import { createPortal } from "react-dom";
@@ -92,10 +93,10 @@ const WarehouseDropdown = ({ value, onChange, options, placeholder = "Select war
   }, [isOpen]);
 
   const filteredOptions = options.filter((opt) =>
-    opt.toLowerCase().includes(searchTerm.toLowerCase())
+    `${storeLabel(opt)} ${opt}`.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
-  const selectedLabel = value || placeholder;
+  const selectedLabel = storeLabel(value) || placeholder;
 
   const dropdownPortal = isOpen ? (
     <div
@@ -141,7 +142,7 @@ const WarehouseDropdown = ({ value, onChange, options, placeholder = "Select war
                       : "text-[#1f2937] hover:bg-[#f1f5f9]"
                   }`}
                 >
-                  {option}
+                  {storeLabel(option)}
                 </div>
               );
             })
@@ -1775,7 +1776,7 @@ const TransferOrderCreate = () => {
                 {!isAdmin ? (
                   // For store users: read-only field showing their warehouse
                   <div className="w-full rounded-md border border-[#d7dcf5] bg-[#f5f7fb] text-sm text-[#1f2937] px-3 py-2.5 flex items-center">
-                    {sourceWarehouse || "—"}
+                    {storeLabel(sourceWarehouse) || "—"}
                   </div>
                 ) : (
                   // For admin: editable dropdown

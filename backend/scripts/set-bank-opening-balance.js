@@ -12,35 +12,36 @@
 // To start fresh again later, use a new START_DATE; the old one is kept for older reports.
 // Uses the development database; for production put NODE_ENV=production in front.
 
-const START_DATE = "2026-12-30";
+const START_DATE = "2027-01-01";
 
 // null = no manual balance: the store keeps the old bank amount (the previous day's
 //        bank and UPI, not carried forward).
 // 0    = the store starts at zero and is carried forward from there.
-// If several stores share one bank account and you only know the account's total, put the
-// total on one of them and 0 (not null) on the others.
+// If several stores share one bank account, put the account's full balance on each of them,
+// exactly the same amount. One store shows the full balance; when several or all stores are
+// added up, the same amount counts only once.
 const BALANCES = {
-  "144": null, // Z-Edapally
-  "100": null, // Z-Edappal
-  "133": null, // Z-Perinthalmanna
-  "122": null, // Z-Kottakkal
-  "700": null, // SG-Trivandrum
-  "701": null, // G-Kottayam
-  "702": null, // G-Edappally
+  "144": 386266, // Z-Edapally
+  "100": 386266, // Z-Edappal
+  "133": 386266, // Z-Perinthalmanna
+  "122": 386266, // Z-Kottakkal
+  "700": 829637.25, // SG-Trivandrum
+  "701": 829637.25, // G-Kottayam
+  "702": 441262.86, // G-Edappally
   "703": null, // G-Perumbavoor
-  "704": null, // G-Thrissur
-  "705": null, // G-Palakkad
+  "704": 829637.25, // G-Thrissur
+  "705": 829637.25, // G-Palakkad
   "706": null, // G-Chavakkad
-  "707": null, // G-Edappal
-  "708": null, // G-Vadakara
-  "709": null, // G-Perinthalmanna
-  "710": null, // G-Manjeri
-  "711": null, // G-Kottakkal
-  "712": null, // G-Calicut
-  "716": null, // G-Kannur
-  "717": null, // G-Kalpetta
-  "718": null, // G-Mg Road
-  "555": null, // Dappr Squad
+  "707": 829637.25, // G-Edappal
+  "708": 829637.25, // G-Vadakara
+  "709": 829637.25, // G-Perinthalmanna
+  "710": 829637.25, // G-Manjeri
+  "711": 829637.25, // G-Kottakkal
+  "712": 829637.25, // G-Calicut
+  "716": 829637.25, // G-Kannur
+  "717": 829637.25, // G-Kalpetta
+  "718": 113821.32, // G-Mg Road
+  "555": 11035.36, // Dappr Squad
   "759": null, // HEAD OFFICE01
   "102": null, // Office
   "101": null, // Production
@@ -78,7 +79,8 @@ const filled = Object.entries(BALANCES).filter(([, amount]) => amount !== null);
 const rupees = (n) => `₹${n.toLocaleString("en-IN")}`;
 console.log(`Opening Bank + UPI at the start of ${START_DATE}:`);
 filled.forEach(([locCode, amount]) => console.log(`  ${locCode}: ${rupees(amount)}`));
-console.log(`  Total: ${rupees(filled.reduce((sum, [, amount]) => sum + amount, 0))}`);
+const different = [...new Set(filled.map(([, amount]) => amount))]; // a shared balance counts once
+console.log(`  Total (the same amount counted once): ${rupees(different.reduce((sum, amount) => sum + amount, 0))}`);
 console.log(`  ${Object.keys(BALANCES).length - filled.length} store(s) not filled in: they keep the old bank amount`);
 
 if (!process.argv.includes("--save")) {

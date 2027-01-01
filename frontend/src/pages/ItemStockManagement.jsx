@@ -1,3 +1,4 @@
+import { storeLabel } from "../data/storeNames.js";
 import { useState, useEffect } from "react";
 import { useEnterToSave } from "../hooks/useEnterToSave";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
@@ -452,7 +453,7 @@ const ItemStockManagement = () => {
                       >
                         <option value="" className="bg-blue-500 text-white font-semibold">Select Store</option>
                         {warehouses.map((wh, idx) => (
-                          <option key={idx} value={wh}>{wh}</option>
+                          <option key={idx} value={wh}>{storeLabel(wh)}</option>
                         ))}
                       </select>
                     </td>

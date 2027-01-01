@@ -1,3 +1,4 @@
+import { storeLabel } from "../data/storeNames.js";
 import { useState, useEffect, useRef } from "react";
 import { useEnterToSave } from "../hooks/useEnterToSave";
 import { createPortal } from "react-dom";
@@ -142,10 +143,10 @@ const CompactDropdown = ({ value, onChange, options, placeholder = "Select...", 
   }, [isOpen]);
 
   const filteredOptions = options.filter((opt) =>
-    opt.toLowerCase().includes(searchTerm.toLowerCase())
+    `${storeLabel(opt)} ${opt}`.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
-  const selectedLabel = value || placeholder;
+  const selectedLabel = storeLabel(value) || placeholder;
 
   const dropdownPortal = isOpen ? (
     <div
@@ -192,7 +193,7 @@ const CompactDropdown = ({ value, onChange, options, placeholder = "Select...", 
                       : "text-[#1f2937] hover:bg-[#f1f5f9]"
                   }`}
                 >
-                  {option}
+                  {storeLabel(option)}
                 </div>
               );
             })
@@ -1604,7 +1605,7 @@ const InventoryAdjustmentCreate = () => {
                   required
                 >
                   {warehouseOptions.map(w => (
-                    <option key={w} value={w}>{w}</option>
+                    <option key={w} value={w}>{storeLabel(w)}</option>
                   ))}
                 </Select>
                 </div>

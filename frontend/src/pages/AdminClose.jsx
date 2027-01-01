@@ -7,48 +7,31 @@ import { useSidebar } from "../hooks/useSidebar.js";
 import { ArrowLeft, Calendar } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 
-// Function to format location names with proper spacing
-const formatLocationName = (name) => {
-    if (!name) return name;
-
-    // Trim whitespace first
-    let formatted = name.trim();
-
-    // Pattern: Single letter (G, Z, S, etc.) followed immediately by a capital letter
-    // Example: "GKannur" -> "G Kannur", "GCalicut" -> "G Calicut"
-    formatted = formatted.replace(/^([A-Z])([A-Z][a-z])/g, '$1 $2');
-
-    // Also handle cases like "Gkannur" (lowercase after prefix)
-    formatted = formatted.replace(/^([A-Z])([a-z])/g, '$1 $2');
-
-    return formatted;
-};
-
 // Fallback locations for backward compatibility
 const fallbackLocations = [
     { value: "Production", locCode: "101" },
     { value: "Office", locCode: "102" },
     { value: "WAREHOUSE", locCode: "103" },
-    { value: "Z-Edapally1", locCode: "144" },
-    { value: "G-Edappally", locCode: "702" },
-    { value: "SG-Trivandrum", locCode: "700" },
-    { value: "Z- Edappal", locCode: "100" },
-    { value: "Z.Perinthalmanna", locCode: "133" },
-    { value: "Z.Kottakkal", locCode: "122" },
-    { value: "G.Kottayam", locCode: "701" },
-    { value: "G.Perumbavoor", locCode: "703" },
-    { value: "G.Thrissur", locCode: "704" },
-    { value: "G.Chavakkad", locCode: "706" },
-    { value: "G.Calicut ", locCode: "712" },
-    { value: "G.Vadakara", locCode: "708" },
-    { value: "G.Edappal", locCode: "707" },
-    { value: "G.Perinthalmanna", locCode: "709" },
-    { value: "G.Kottakkal", locCode: "711" },
-    { value: "G.Manjeri", locCode: "710" },
-    { value: "G.Palakkad ", locCode: "705" },
-    { value: "G.Kalpetta", locCode: "717" },
-    { value: "G.Kannur", locCode: "716" },
-    { value: "G.MG Road", locCode: "718" },
+    { value: "Zorucci Edappally", locCode: "144" },
+    { value: "Suitor Guy Edappally", locCode: "702" },
+    { value: "Suitor Guy Trivandrum", locCode: "700" },
+    { value: "Zorucci Edappal", locCode: "100" },
+    { value: "Zorucci Perinthalmanna", locCode: "133" },
+    { value: "Zorucci Kottakkal", locCode: "122" },
+    { value: "Suitor Guy Kottayam", locCode: "701" },
+    { value: "Suitor Guy Perumbavoor", locCode: "703" },
+    { value: "Suitor Guy Thrissur", locCode: "704" },
+    { value: "Suitor Guy Chavakkad", locCode: "706" },
+    { value: "Suitor Guy Kozhikode", locCode: "712" },
+    { value: "Suitor Guy Vatakara", locCode: "708" },
+    { value: "Suitor Guy Edappal", locCode: "707" },
+    { value: "Suitor Guy Perinthalmanna", locCode: "709" },
+    { value: "Suitor Guy Kottakkal", locCode: "711" },
+    { value: "Suitor Guy Manjeri", locCode: "710" },
+    { value: "Suitor Guy Palakkad", locCode: "705" },
+    { value: "Suitor Guy Kalpetta", locCode: "717" },
+    { value: "Suitor Guy Kannur", locCode: "716" },
+    { value: "Suitor Guy MG Road", locCode: "718" },
     { value: "Dappr Squad", locCode: "555" }
 ];
 
@@ -64,7 +47,7 @@ const AdminClose = () => {
     const [isEditMode, setIsEditMode] = useState(false);
     const [AllLocations, setAllLocations] = useState(fallbackLocations.map((loc) => ({
         ...loc,
-        label: formatLocationName(loc.value),
+        label: loc.value,
     })));
 
     const customSelectStyles = {
@@ -121,7 +104,7 @@ const AdminClose = () => {
             .filter(loc => !isOfficeUser || officeAllowedLocCodes.includes(loc.locCode))
             .map(loc => ({
                 ...loc,
-                label: formatLocationName(loc.value),
+                label: loc.value,
             }));
         setAllLocations(locs);
     }, []);
