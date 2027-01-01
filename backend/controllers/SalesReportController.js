@@ -23,12 +23,29 @@ const isFullyReturnedInvoice = (invoice) => {
   return false;
 };
 
-// Helper to compute effective active invoice sales amount
+// Helper to compute effective active invoice sales amount (net amount after discount)
 const getEffectiveInvoiceSalesAmount = (invoice) => {
   if (isFullyReturnedInvoice(invoice)) return 0;
   const finalTotal = parseFloat(invoice.finalTotal) || 0;
   if (finalTotal > 0) return finalTotal;
   // Fallback if finalTotal is <= 0 but lineItems exist
+  const computed = (invoice.lineItems || []).reduce((sum, item) => {
+    const qty = parseFloat(item.quantity) || 0;
+    const rate = parseFloat(item.price || item.rate || 0);
+    const amt = parseFloat(item.amount) || (qty * rate);
+    return sum + (amt > 0 ? amt : 0);
+  }, 0);
+  return computed > 0 ? computed : 0;
+};
+
+// Helper to compute pre-discount invoice amount (Amount column before discount)
+const getPreDiscountInvoiceAmount = (invoice) => {
+  if (isFullyReturnedInvoice(invoice)) return 0;
+  const subTotal = parseFloat(invoice.subTotal) || 0;
+  if (subTotal > 0) return subTotal;
+  const finalTotal = parseFloat(invoice.finalTotal) || 0;
+  const discount = parseFloat(invoice.discountAmount) || 0;
+  if (finalTotal > 0) return finalTotal + discount;
   const computed = (invoice.lineItems || []).reduce((sum, item) => {
     const qty = parseFloat(item.quantity) || 0;
     const rate = parseFloat(item.price || item.rate || 0);
@@ -162,7 +179,8 @@ export const getSalesByInvoice = async (req, res) => {
     }
 
     // Calculate summary statistics
-    let totalSales = 0;
+    let totalGrossSales = 0;
+    let totalNetSales = 0;
     let totalItems = 0;
     let totalDiscount = 0;
     let totalPurchaseCost = 0;
@@ -223,6 +241,7 @@ export const getSalesByInvoice = async (req, res) => {
 
       let itemAmount = 0;
       let itemDiscount = 0;
+      let itemNetAmount = 0;
       let itemPurchaseCost = 0;
       let uniqueSkus = [];
       
@@ -239,18 +258,20 @@ export const getSalesByInvoice = async (req, res) => {
           return sum + (quantity * purchasePrice);
         }, 0);
         
-        const totalInvoiceAmount = getEffectiveInvoiceSalesAmount(invoice);
+        const totalInvoicePreDiscount = getPreDiscountInvoiceAmount(invoice);
         const totalInvoiceDiscount = parseFloat(invoice.discountAmount) || 0;
         
-        if (totalInvoiceAmount > 0 && totalInvoiceDiscount > 0) {
-          itemDiscount = (itemAmount / totalInvoiceAmount) * totalInvoiceDiscount;
+        if (totalInvoicePreDiscount > 0 && totalInvoiceDiscount > 0) {
+          itemDiscount = (itemAmount / totalInvoicePreDiscount) * totalInvoiceDiscount;
         }
+        itemNetAmount = Math.max(0, itemAmount - itemDiscount);
         
         const skus = relevantItems.map(item => item.sku || item.itemSku).filter(Boolean);
         uniqueSkus = [...new Set(skus)];
       } else {
-        itemAmount = getEffectiveInvoiceSalesAmount(invoice);
+        itemAmount = getPreDiscountInvoiceAmount(invoice);
         itemDiscount = parseFloat(invoice.discountAmount) || 0;
+        itemNetAmount = getEffectiveInvoiceSalesAmount(invoice);
         
         itemPurchaseCost = relevantItems.reduce((sum, item) => {
           const quantity = parseFloat(item.quantity) || 0;
@@ -262,7 +283,8 @@ export const getSalesByInvoice = async (req, res) => {
         uniqueSkus = [...new Set(allSkus)];
       }
       
-      totalSales += itemAmount;
+      totalGrossSales += itemAmount;
+      totalNetSales += itemNetAmount;
       totalDiscount += itemDiscount;
       totalItems += itemCount;
       totalPurchaseCost += itemPurchaseCost;
@@ -277,17 +299,16 @@ export const getSalesByInvoice = async (req, res) => {
         totalAmount: itemAmount,
         discount: itemDiscount,
         purchaseCost: itemPurchaseCost,
-        netAmount: itemAmount - itemDiscount,
-        profit: (itemAmount - itemDiscount) - itemPurchaseCost,
+        netAmount: itemNetAmount,
+        profit: itemNetAmount - itemPurchaseCost,
         paymentMethod: Array.isArray(invoice.paymentMethod) ? invoice.paymentMethod.join(', ') : (invoice.paymentMethod || 'Cash'),
         branch: invoice.branch || invoice.warehouse || invoice.locCode || 'Unknown',
         salesPerson: invoice.salesperson || 'N/A'
       });
     });
 
-    const netSales = totalSales - totalDiscount;
-    const avgInvoiceValue = processedInvoices.length > 0 ? netSales / processedInvoices.length : 0;
-    const totalProfit = netSales - totalPurchaseCost;
+    const avgInvoiceValue = processedInvoices.length > 0 ? totalNetSales / processedInvoices.length : 0;
+    const totalProfit = totalNetSales - totalPurchaseCost;
 
     res.status(200).json({
       success: true,
@@ -296,13 +317,13 @@ export const getSalesByInvoice = async (req, res) => {
           dateFrom,
           dateTo,
           totalInvoices: processedInvoices.length,
-          totalSales: netSales,
-          grossSales: totalSales,
+          totalSales: totalNetSales,
+          grossSales: totalGrossSales,
           totalItems,
           totalDiscount,
           totalPurchaseCost,
           totalProfit,
-          netSales,
+          netSales: totalNetSales,
           avgInvoiceValue,
           returnedCount: rawInvoices.length - processedInvoices.length
         },
@@ -467,7 +488,7 @@ export const getSalesSummary = async (req, res) => {
           totalInvoices: invoiceCount,
           totalSales,
           totalDiscount,
-          netSales: totalSales - totalDiscount,
+          netSales: totalSales,
           paymentBreakdown: {
             cash: totalCash,
             bank: totalBank,

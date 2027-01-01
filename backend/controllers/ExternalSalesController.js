@@ -33,6 +33,31 @@ const resolveEmpId = (name, empIdMap) => {
   return empIdMap[trimmed] || "";
 };
 
+// Helper to compute pre-discount invoice amount (Amount before discount)
+const getInvoiceGrossAmount = (inv) => {
+  const subTotal = parseFloat(inv?.subTotal) || 0;
+  if (subTotal > 0) return subTotal;
+  const finalTotal = parseFloat(inv?.finalTotal) || 0;
+  const discount = parseFloat(inv?.discountAmount) || 0;
+  if (finalTotal > 0) return finalTotal + discount;
+  const computed = (inv?.lineItems || []).reduce((sum, item) => {
+    const qty = parseFloat(item.quantity) || 0;
+    const rate = parseFloat(item.price || item.rate || 0);
+    const amt = parseFloat(item.amount) || (qty * rate);
+    return sum + (amt > 0 ? amt : 0);
+  }, 0);
+  return computed > 0 ? computed : 0;
+};
+
+// Helper to compute net invoice amount (price after discount)
+const getInvoiceNetAmount = (inv) => {
+  const finalTotal = parseFloat(inv?.finalTotal) || 0;
+  if (finalTotal > 0) return finalTotal;
+  const gross = getInvoiceGrossAmount(inv);
+  const discount = parseFloat(inv?.discountAmount) || 0;
+  return Math.max(0, gross - discount);
+};
+
 // ── Store master list (locCode → storeName) ──────────────────────────────────
 const STORE_MAP = {
   "144": "Z-Edapally1",
@@ -122,7 +147,7 @@ export const getShoeSalesSummary = async (req, res) => {
 
     // ── Fetch ─────────────────────────────────────────────────────────────────
     const invoices = await SalesInvoice.find(query).select(
-      "locCode subCategory lineItems finalTotal"
+      "locCode subCategory lineItems subTotal discountAmount finalTotal"
     );
 
     // ── Aggregate per store ───────────────────────────────────────────────────
@@ -134,7 +159,7 @@ export const getShoeSalesSummary = async (req, res) => {
       const key = sub === "shoe sales" ? "shoe" : sub === "shirt sales" ? "shirt" : "mixed";
       // qty = number of line item rows (matches Sales by Invoice Report page logic)
       const qty = (inv.lineItems || []).length;
-      const val = inv.finalTotal || 0;
+      const val = getInvoiceNetAmount(inv);
 
       if (!storeData[lc]) {
         storeData[lc] = {
@@ -261,7 +286,7 @@ export const getShoeSalesBySalesPerson = async (req, res) => {
     // ── Fetch ───────────────────────────────────────────────────────────────
     const [invoices, empIdMap] = await Promise.all([
       SalesInvoice.find(query).select(
-        "locCode subCategory salesperson lineItems finalTotal"
+        "locCode subCategory salesperson lineItems subTotal discountAmount finalTotal"
       ),
       buildSalesPersonEmpIdMap(),
     ]);
@@ -275,7 +300,7 @@ export const getShoeSalesBySalesPerson = async (req, res) => {
       const sub = (inv.subCategory || "").toLowerCase().trim();
       const key = sub === "shoe sales" ? "shoe" : sub === "shirt sales" ? "shirt" : "mixed";
       const qty = (inv.lineItems || []).length;   // matches Sales by Invoice Report logic
-      const val = inv.finalTotal || 0;
+      const val = getInvoiceNetAmount(inv);
 
       // Init salesperson bucket
       if (!spData[sp]) spData[sp] = {};
@@ -476,13 +501,19 @@ export const getExternalShoeBookings = async (req, res) => {
       });
 
       const empId = resolveEmpId(invoice.salesperson, empIdMap);
+      const grossAmount = getInvoiceGrossAmount(invoice);
+      const discount = parseFloat(invoice.discountAmount) || 0;
+      const netAmount = getInvoiceNetAmount(invoice);
       return {
         invoiceNo: invoice.invoiceNumber,
         customerName: invoice.customer,
         phoneNo: invoice.customerPhone || "",
         billedDate: formatDate(invoice.invoiceDate),
         category: invoice.subCategory || "",
-        value: invoice.finalTotal || 0,
+        amount: grossAmount,
+        discount,
+        netAmount,
+        value: netAmount,
         quantity: totalQuantity,
         salesPerson: invoice.salesperson || "",
         employeeId: empId,
