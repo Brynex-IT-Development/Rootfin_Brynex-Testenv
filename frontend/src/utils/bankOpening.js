@@ -88,15 +88,7 @@ export const countSharedBalanceOnce = (openings) => {
 //   manual balance is carried forward from the start date too, so that bank's amount is right
 // `bank` is a store's whole amount; `otherBanks` is the part of it that is in other banks.
 // loadRows(from, to, locCodes, mongoOnly): the report's rows, see incomeExpenseRows.js
-export const carryBankOpening = async ({
-  rows,
-  manualBank,
-  fromDate,
-  openingDay,
-  storeBanks,
-  loadRows,
-  loadPreStartSecurityRefundRbl,
-}) => {
+export const carryBankOpening = async ({ rows, manualBank, fromDate, openingDay, storeBanks, loadRows }) => {
   const manual = new Set(manualBankStores(manualBank, rows.map((r) => r.locCode)));
   const trackedBanks = new Set(
     Object.keys(manualBank?.balances || {}).map((lc) => bankKey(storeBanks?.[lc])).filter(Boolean)
@@ -106,17 +98,13 @@ export const carryBankOpening = async ({
   const load = async (stores, mongoOnly) => (started && stores.length > 0
     ? bankChanges(await loadRows(manualBank.startDate, openingDay, stores, mongoOnly))
     : []);
-  const [preStartSecRbl, manualChanges, otherChanges] = await Promise.all([
-    manual.size > 0 && loadPreStartSecurityRefundRbl
-      ? loadPreStartSecurityRefundRbl([...manual])
-      : [],
+  const [manualChanges, otherChanges] = await Promise.all([
     load([...manual], false),
     load(trackedBanks.size > 0 ? others : [], true),
   ]);
-  const allManualChanges = [...preStartSecRbl, ...manualChanges];
   const movement = {};
-  allManualChanges.forEach((c) => { movement[c.locCode] = (movement[c.locCode] || 0) + c.amount; });
-  const elsewhere = otherBankTotals([...allManualChanges, ...otherChanges], storeBanks);
+  manualChanges.forEach((c) => { movement[c.locCode] = (movement[c.locCode] || 0) + c.amount; });
+  const elsewhere = otherBankTotals([...manualChanges, ...otherChanges], storeBanks);
   const sum = (list) => list.reduce((total, b) => total + b.amount, 0);
 
   return rows.map((row) => {
