@@ -21,7 +21,13 @@ const Expenses = () => {
   const canSelectStore = isAdmin || isSuperAdmin || isFinancialHead;
   const cats = canSelectStore
     ? baseExpenseCats
-    : baseExpenseCats.filter(c => c.value !== "other expenses" && c.label !== "Refund");
+    : baseExpenseCats.filter(
+        c =>
+          c.value !== "other expenses" &&
+          c.label !== "Refund" &&
+          c.value !== "material" &&
+          c.label !== "Raw Materials And Consumables"
+      );
 
   const fallbackLocations = [
     { "locName": "Zorucci Edappally", "locCode": "144" },
