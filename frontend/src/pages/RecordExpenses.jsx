@@ -408,22 +408,34 @@ const RecordExpenses = () => {
     "interest on tds": "TDS",
     "tds": "TDS",
 
-    // Stitching expense
-    "uniform stitching": "Stitching expense",
-    "stitching expense": "Stitching expense",
-    "stitching expenses": "Stitching expense",
+    // Stitching Expense
+    "uniform stitching": "Stitching Expense",
+    "stitching expense": "Stitching Expense",
+    "stitching expenses": "Stitching Expense",
 
     // IT related expenses
     "it and internet expenses": "IT related expenses",
     "it related expenses": "IT related expenses",
     "it expenses": "IT related expenses",
 
-    // Telephone & Internet Expense
-    "internet expense": "Telephone & Internet Expense",
-    "internet expenses": "Telephone & Internet Expense",
-    "telephone internet": "Telephone & Internet Expense",
-    "telephone expense": "Telephone & Internet Expense",
-    "telephone & internet expense": "Telephone & Internet Expense",
+    // Telephone And Internet Expense
+    "internet expense": "Telephone And Internet Expense",
+    "internet expenses": "Telephone And Internet Expense",
+    "telephone internet": "Telephone And Internet Expense",
+    "telephone expense": "Telephone And Internet Expense",
+    "telephone & internet expense": "Telephone And Internet Expense",
+    "telephone and internet expense": "Telephone And Internet Expense",
+
+    // Office Expense
+    "petty expenses": "Office Expense",
+    "office expense": "Office Expense",
+    "office expenses": "Office Expense",
+    "office expenses [parent]": "Office Expense",
+
+    // Generator Expense
+    "fuel exp": "Generator Expense",
+    "generator expense": "Generator Expense",
+    "generator expenses": "Generator Expense",
 
     // Repairs and Maintenance
     "repairs & maintenance": "Repairs and Maintenance",
@@ -482,14 +494,17 @@ const RecordExpenses = () => {
     "raw materials and consumables": "Raw Materials And Consumables",
     "raw materials & consumables": "Raw Materials And Consumables",
     "raw materials": "Raw Materials And Consumables",
-    "freight charges": "Freight Charges",
-    "freight expenses": "Freight Charges",
-    "freight expense": "Freight Charges",
-    "raw materials / dress accessories": "Material/Dress Accessories",
-    "raw materials/dress accessories": "Material/Dress Accessories",
-    "material/dress accessories": "Material/Dress Accessories",
-    "material": "Material/Dress Accessories",
-    "materials": "Material/Dress Accessories",
+    "material": "Raw Materials And Consumables",
+    "materials": "Raw Materials And Consumables",
+    "courier charges": "Courier or Freight Charge",
+    "courier or freight charge": "Courier or Freight Charge",
+    "freight charges": "Courier or Freight Charge",
+    "freight expenses": "Courier or Freight Charge",
+    "freight expense": "Courier or Freight Charge",
+    "raw materials / dress accessories": "Material/ Dress Accessories",
+    "raw materials/dress accessories": "Material/ Dress Accessories",
+    "material/dress accessories": "Material/ Dress Accessories",
+    "material / dress accessories": "Material/ Dress Accessories",
   };
 
   const getCleanCategory = (cat) => {

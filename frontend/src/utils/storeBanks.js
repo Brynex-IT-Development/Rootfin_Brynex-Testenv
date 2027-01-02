@@ -86,7 +86,9 @@ export const bankStoresText = (group) => {
 
 // Opening Bank + UPI grouped by the stores' own bank, largest first, then "No bank set". What a
 // store has in its `otherBanks` is on the "Entries on other stores' banks" line at the end.
-// -> [{ key, name, amount, stores: [{ locCode, amount, otherBank, sharedWith }] }]
+// -> [{ key, name, amount, stores: [{ locCode, amount, displayAmount, otherBank, sharedWith }] }]
+// `amount` is the store's contribution to the bank total (shared balance counted once);
+// `displayAmount` is the store's full balance (including its shared balance, so non-holder stores aren't blank).
 // `otherBank`: name of the other bank, "" for a store's own money
 export const groupOpeningByBank = (openingBalances, storeBanks) => {
   const groups = {};
@@ -95,16 +97,26 @@ export const groupOpeningByBank = (openingBalances, storeBanks) => {
     groups[key].amount += store.amount;
     groups[key].stores.push(store);
   };
-  openingBalances.forEach(({ locCode, bank, upi, otherBanks = [], sharedWith }) => {
+  openingBalances.forEach(({ locCode, bank, upi, otherBanks = [], sharedWith, manualAmount }) => {
     const elsewhere = otherBanks.reduce((sum, b) => sum + b.amount, 0);
     const own = storeBanks?.[locCode];
+    const ownAmount = (Number(bank) || 0) + (Number(upi) || 0) - elsewhere;
     add(bankKey(own), cleanName(own) || "No bank set", {
-      locCode, amount: (Number(bank) || 0) + (Number(upi) || 0) - elsewhere, otherBank: "", sharedWith,
+      locCode,
+      amount: ownAmount,
+      displayAmount: sharedWith ? ownAmount + (Number(manualAmount) || 0) : ownAmount,
+      otherBank: "",
+      sharedWith,
     });
-    otherBanks.forEach((b) => add(OTHER_BANK_ENTRIES, OTHER_BANK_ENTRIES, { locCode, amount: b.amount, otherBank: b.name }));
+    otherBanks.forEach((b) => add(OTHER_BANK_ENTRIES, OTHER_BANK_ENTRIES, {
+      locCode,
+      amount: b.amount,
+      displayAmount: b.amount,
+      otherBank: b.name,
+    }));
   });
   const last = (g) => (g.key === OTHER_BANK_ENTRIES ? 2 : g.key === "" ? 1 : 0);
   return Object.values(groups)
-    .map((g) => ({ ...g, stores: g.stores.sort((a, b) => b.amount - a.amount) }))
+    .map((g) => ({ ...g, stores: g.stores.sort((a, b) => (b.displayAmount ?? b.amount) - (a.displayAmount ?? a.amount)) }))
     .sort((a, b) => last(a) - last(b) || b.amount - a.amount);
 };

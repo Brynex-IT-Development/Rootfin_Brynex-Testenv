@@ -10,16 +10,21 @@ const LIMIT_CATEGORY_ALIASES = {
   "dry cleaning": ["dry cleaning expense", "dry cleaning expenses"],
   "altration": ["alteration", "alteration expense", "alteration expenses"],
   "material": [
-    "materials", "material/dress accessories", "material / dress accessories",
-    "raw materials / dress accessories", "raw materials/dress accessories",
+    "materials", "raw materials and consumables", "raw materials & consumables",
+    "raw materials", "raw material",
   ],
-  "courier charges": [],
+  "material/dress accessories": [
+    "material / dress accessories", "raw materials / dress accessories", "raw materials/dress accessories",
+  ],
+  "courier charges": ["courier or freight charge", "freight charges", "freight expenses"],
+  "stitching expense": ["stitching expenses", "uniform stitching"],
   "maintenance expenses": ["repairs and maintenance", "repairs & maintenance"],
   "travel exp": ["travel expense", "employee travel expenses", "cluster travelling expense"],
-  "fuel exp": ["fuel expenses"],
+  "generator expense": ["generator expenses", "fuel exp", "fuel expenses"],
   "petty expenses": ["office expense", "office expenses", "office expenses [parent]"],
   "telephone internet": [
-    "internet expense", "internet expenses", "telephone expense", "telephone & internet expense",
+    "internet expense", "internet expenses", "telephone expense",
+    "telephone & internet expense", "telephone and internet expense",
   ],
   "utility bill": ["electricity charges"],
   "waste management": [],
@@ -32,6 +37,7 @@ const LIMIT_CATEGORY_ALIASES = {
   "asset purchase": [],
   "spot incentive": ["incentive"],
   "compensation": [],
+  "marketing & promotion": [],
   "other expenses": ["refund"],
 };
 
@@ -108,12 +114,19 @@ export const getExpenseCapReport = async (req, res) => {
       }).lean(),
     ]);
 
-    const limits = targets.map((t) => ({
-      locCode: String(t.storeCode),
-      category: String(t.category || "").toLowerCase().trim(),
-      subCategory: String(t.subCategory || "").trim(),
-      limit: toNumber(t.targetAmount),
-    }));
+    const limits = targets.map((t) => {
+      const rawCat = String(t.category || "").toLowerCase().trim();
+      const mappedCat = CATEGORY_TO_LIMIT_KEY.get(rawCat) || rawCat;
+      const rawSub = String(t.subCategory || "").trim();
+      const normalizedSub =
+        rawCat === "fuel exp" && /^generator expense$/i.test(rawSub) ? "" : rawSub;
+      return {
+        locCode: String(t.storeCode),
+        category: mappedCat,
+        subCategory: normalizedSub,
+        limit: toNumber(t.targetAmount),
+      };
+    });
 
     // Add up spending per store + limit category + sub-category
     const totals = new Map();

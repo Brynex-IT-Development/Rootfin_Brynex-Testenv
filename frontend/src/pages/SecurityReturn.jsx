@@ -7,21 +7,29 @@ import { FiInfo } from "react-icons/fi";
 import useSidebar from "../hooks/useSidebar";
 
 const baseExpenseCats = [
-  { value: "petty expenses",        label: "Petty Expenses" },
-  { value: "staff reimbursement",   label: "Staff Reimbursement" },
-  { value: "maintenance expenses",  label: "Maintenance Expenses" },
-  { value: "telephone internet",    label: "Telephone & Internet" },
-  { value: "utility bill",          label: "Utility Bill" },
-  { value: "salary",               label: "Salary" },
-  { value: "rent",                  label: "Building Rent" },
-  { value: "courier charges",       label: "Courier Charges" },
-  { value: "asset purchase",        label: "Asset Purchase" },
-  { value: "promotion_services",    label: "Promotion & Services" },
-  { value: "spot incentive",       label: "Spot Incentive" },
-  { value: "bulk amount transfer", label: "Bulk Amount Transfer" },
-  { value: "other expenses",        label: "Other Expenses" },
-  { value: "shoe sales return",     label: "Shoe Sales Return" },
-  { value: "shirt sales return",    label: "Shirt Sales Return" }
+  { value: "dry cleaning",               label: "Dry Cleaning Expense" },
+  { value: "altration",                  label: "Alteration Expense" },
+  { value: "material",                   label: "Raw Materials And Consumables" },
+  { value: "courier charges",            label: "Courier or Freight Charge" },
+  { value: "stitching expense",          label: "Stitching Expense" },
+  { value: "material/dress accessories", label: "Material/ Dress Accessories" },
+  { value: "maintenance expenses",       label: "Repairs & Maintenance" },
+  { value: "travel exp",                 label: "Travel Expense" },
+  { value: "generator expense",          label: "Generator Expense" },
+  { value: "petty expenses",             label: "Office Expense" },
+  { value: "telephone internet",         label: "Telephone And Internet Expense" },
+  { value: "utility bill",               label: "Electricity Charges" },
+  { value: "staff reimbursement",        label: "Staff Accommodation" },
+  { value: "salary",                     label: "Salary" },
+  { value: "rent",                       label: "Building Rent" },
+  { value: "asset purchase",             label: "Asset Purchase" },
+  { value: "promotion_services",         label: "Promotion & Services" },
+  { value: "marketing & promotion",      label: "Marketing & Promotion" },
+  { value: "spot incentive",             label: "Spot Incentive" },
+  { value: "bulk amount transfer",       label: "Bulk Amount Transfer" },
+  { value: "other expenses",             label: "Other Expenses" },
+  { value: "shoe sales return",          label: "Shoe Sales Return" },
+  { value: "shirt sales return",         label: "Shirt Sales Return" }
 ];
 
 const baseIncomeCats = [

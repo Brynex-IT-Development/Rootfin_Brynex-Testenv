@@ -233,9 +233,12 @@ export const loadReportRows = async ({ apiUrl, from, to, locCodes, queryAllMongo
     const isBankToCash = cat === "bank to cash" || sub === "bank to cash" || cat.includes("bank to cash") || sub.includes("bank to cash") || cat.includes("cash to branch") || sub.includes("cash to branch");
     const isCashToBank = !isBankToCash && (cat === "bulk amount transfer" || cat === "cash to bank" || sub === "bulk amount transfer" || sub === "cash to bank" || tp === "money transfer");
 
-    // Stores record generator costs as Fuel Exp > Generator Expense: show them on
-    // their own line instead of inside Travel Expense
-    const isGeneratorExpense = cat === "fuel exp" && sub.startsWith("generator expense");
+    // Stores previously recorded generator costs as Fuel Exp > Generator Expense
+    // and now record them directly as Generator Expense.
+    const isGeneratorExpense =
+      cat === "generator expense" ||
+      cat === "generator expenses" ||
+      (cat === "fuel exp" && sub.startsWith("generator expense"));
 
     const isExpenseCategory = isExpenseCategoryTransaction(t);
     const isActualExpense = isExpenseCategory || isReturnInvoice;

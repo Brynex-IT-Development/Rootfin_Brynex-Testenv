@@ -45,9 +45,9 @@ const DIRECT_EXPENSE_CATS = [
   { value: "Dry Cleaning Expense", label: "Dry Cleaning Expense" },
   { value: "Alteration Expense", label: "Alteration Expense" },
   { value: "Raw Materials And Consumables", label: "Raw Materials And Consumables" },
-  { value: "Freight Charges", label: "Freight Charges" },
-  { value: "Stitching expense", label: "Stitching expense" },
-  { value: "Material/Dress Accessories", label: "Material/Dress Accessories" },
+  { value: "Freight Charges", label: "Courier or Freight Charge" },
+  { value: "Stitching expense", label: "Stitching Expense" },
+  { value: "Material/Dress Accessories", label: "Material/ Dress Accessories" },
 ];
 
 const INDIRECT_EXPENSE_CATS = [
@@ -62,20 +62,19 @@ const INDIRECT_EXPENSE_CATS = [
   { value: "Repairs and Maintenance", label: "Repairs and Maintenance" },
   { value: "EPF Contribution-Employer", label: "EPF Contribution-Employer" },
   { value: "ESI Contribution-Employer", label: "ESI Contribution-Employer" },
-  { value: "Telephone & Internet Expense", label: "Telephone & Internet Expense" },
-  { value: "Office Expenses", label: "Office Expenses" },
+  { value: "Telephone & Internet Expense", label: "Telephone And Internet Expense" },
+  { value: "Office Expenses", label: "Office Expense" },
   { value: "Charity", label: "Charity" },
   { value: "Cleaning Expenses", label: "Cleaning Expenses" },
   { value: "Labour charge", label: "Labour charge" },
   { value: "Electricity Charges", label: "Electricity Charges" },
   { value: "Water Charges", label: "Water Charges" },
-  { value: "Courier Charges", label: "Courier Charges" },
   { value: "Parking charge", label: "Parking charge" },
   { value: "Subscription Charges", label: "Subscription Charges" },
   { value: "Marketing & Promotion", label: "Marketing & Promotion" },
   { value: "Salary /salary advances/ Wages", label: "Salary /salary advances/ Wages" },
   { value: "Staff Welfare Expenses", label: "Staff Welfare Expenses" },
-  { value: "Generator Expenses", label: "Generator Expenses" },
+  { value: "Generator Expenses", label: "Generator Expense" },
   { value: "Meeting Expenses", label: "Meeting Expenses" },
   { value: "House Rent Allowance", label: "House Rent Allowance" },
   { value: "Equipment Rent", label: "Equipment Rent" },
@@ -85,7 +84,23 @@ const INDIRECT_EXPENSE_CATS = [
   { value: "Audit Fee", label: "Audit Fee" },
   { value: "Lease Registration Charges", label: "Lease Registration Charges" },
   { value: "TDS", label: "TDS" },
+  { value: "Asset Purchase", label: "Asset Purchase" },
+  { value: "Compensation", label: "Compensation" },
 ];
+
+const ADMIN_HIDDEN_INDIRECT_CATS = new Set([
+  "courier",
+  "courier charge",
+  "courier charges",
+  "courier or freight charge",
+  "courier or freight charges",
+]);
+
+const isHiddenIndirectCategoryForAdmin = (cat) => {
+  const val = (cat?.value || "").trim().toLowerCase();
+  const lbl = (cat?.label || "").trim().toLowerCase();
+  return ADMIN_HIDDEN_INDIRECT_CATS.has(val) || ADMIN_HIDDEN_INDIRECT_CATS.has(lbl);
+};
 
 const fallbackLocations = [
   { locName: "Zorucci Edappally", locCode: "144" },
@@ -142,7 +157,7 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
 
   const currentusers = JSON.parse(localStorage.getItem("rootfinuser")) || {};
   const isAdmin = (currentusers.power || "").toLowerCase() === "admin" || (currentusers.role || "").toLowerCase() === "admin";
-  const isSuperAdmin = (currentusers.role || "").toLowerCase() === "superadmin";
+  const isSuperAdmin = (currentusers.role || "").toLowerCase() === "superadmin" || (currentusers.role || "").toLowerCase() === "super_admin";
   const isFinancialHead = (currentusers.role || "").toLowerCase() === "financial_head";
   const canSelectStore = isAdmin || isSuperAdmin || isFinancialHead;
   const canManageCategories = isSuperAdmin || isFinancialHead;
@@ -466,8 +481,12 @@ const DirectIndirectExpenses = ({ initialType = "direct" }) => {
       }
     });
 
+    if (expenseType === "indirect" && canSelectStore) {
+      return combined.filter((c) => !isHiddenIndirectCategoryForAdmin(c));
+    }
+
     return combined;
-  }, [expenseType, customDirectCats, customIndirectCats]);
+  }, [expenseType, customDirectCats, customIndirectCats, canSelectStore]);
 
   // Reset category when tab switches
   useEffect(() => {

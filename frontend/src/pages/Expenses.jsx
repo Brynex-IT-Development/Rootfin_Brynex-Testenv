@@ -16,7 +16,7 @@ const Expenses = () => {
   const isSidebarOpen = useSidebar();
   const currentusers = JSON.parse(localStorage.getItem("rootfinuser")) || {};
   const isAdmin = (currentusers.power || "").toLowerCase() === "admin" || (currentusers.role || "").toLowerCase() === "admin";
-  const isSuperAdmin = (currentusers.role || "").toLowerCase() === "superadmin";
+  const isSuperAdmin = (currentusers.role || "").toLowerCase() === "superadmin" || (currentusers.role || "").toLowerCase() === "super_admin";
   const isFinancialHead = (currentusers.role || "").toLowerCase() === "financial_head";
   const canSelectStore = isAdmin || isSuperAdmin || isFinancialHead;
   const cats = canSelectStore
