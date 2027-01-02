@@ -19,15 +19,12 @@ const Expenses = () => {
   const isSuperAdmin = (currentusers.role || "").toLowerCase() === "superadmin" || (currentusers.role || "").toLowerCase() === "super_admin";
   const isFinancialHead = (currentusers.role || "").toLowerCase() === "financial_head";
   const canSelectStore = isAdmin || isSuperAdmin || isFinancialHead;
+  const expenseCats = baseExpenseCats.filter(
+    c => c.value !== "material" && c.label !== "Raw Materials And Consumables"
+  );
   const cats = canSelectStore
-    ? baseExpenseCats
-    : baseExpenseCats.filter(
-        c =>
-          c.value !== "other expenses" &&
-          c.label !== "Refund" &&
-          c.value !== "material" &&
-          c.label !== "Raw Materials And Consumables"
-      );
+    ? expenseCats
+    : expenseCats.filter(c => c.value !== "other expenses" && c.label !== "Refund");
 
   const fallbackLocations = [
     { "locName": "Zorucci Edappally", "locCode": "144" },
